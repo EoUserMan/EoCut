@@ -1,0 +1,15 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/eocut-core",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "UNLICENSED"
+authors = ["EoUser <https://github.com/EoUserMan>"]
+repository = "https://github.com/EoUserMan/EoCut"
+
+[workspace.dependencies]
+thiserror = "2"

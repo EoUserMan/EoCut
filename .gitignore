@@ -1,0 +1,11 @@
+/target
+**/target
+.idea/
+.vscode/
+.DS_Store
+*.log
+*.mp4
+*.mov
+*.mkv
+*.wav
+*.mp3

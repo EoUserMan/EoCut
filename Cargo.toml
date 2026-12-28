@@ -2,6 +2,11 @@
 resolver = "2"
 members = [
     "crates/eocut-core",
+    "crates/eocut-app",
+]
+default-members = [
+    "crates/eocut-core",
+    "crates/eocut-app",
 ]
 
 [workspace.package]
@@ -12,4 +17,7 @@ authors = ["EoUser <https://github.com/EoUserMan>"]
 repository = "https://github.com/EoUserMan/EoCut"
 
 [workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 thiserror = "2"
+slint = { version = "1.19.1", features = ["backend-android-activity-06"] }

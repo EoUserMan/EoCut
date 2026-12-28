@@ -278,6 +278,7 @@ pub extern "system" fn Java_com_eouser_eocut_EoCutActivity_nativeOnMediaPicked(
     path: JString,
     mime_type: JString,
     display_name: JString,
+    duration_ms: jni::sys::jlong,
 ) {
     let path: String = env.get_string(&path).map(|value| value.into()).unwrap_or_default();
     let mime_type: String = env.get_string(&mime_type).map(|value| value.into()).unwrap_or_default();

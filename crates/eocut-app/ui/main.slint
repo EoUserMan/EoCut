@@ -71,6 +71,8 @@ export component MainWindow inherits Window {
     in-out property <string> media-count-label: "0 arquivos na timeline";
     in-out property <string> media-list-text: "Sua mídia importada aparecerá aqui.";
     in-out property <string> active-panel: "Mídia";
+    in-out property <string> video-track-summary: "Nenhum clipe de vídeo ou foto";
+    in-out property <string> audio-track-summary: "Nenhum clipe de áudio";
     callback import-media();
     callback save-project();
     callback new-project();
@@ -342,7 +344,7 @@ export component MainWindow inherits Window {
                                 border-width: 1px;
                                 border-color: #4a3d68;
                                 Text {
-                                    text: "Clipes de vídeo e fotos";
+                                    text: root.video-track-summary;
                                     color: #d8ccf5;
                                     font-size: 10px;
                                     vertical-alignment: center;
@@ -361,7 +363,7 @@ export component MainWindow inherits Window {
                                 border-width: 1px;
                                 border-color: #315b56;
                                 Text {
-                                    text: "Faixa de áudio";
+                                    text: root.audio-track-summary;
                                     color: #b6ddd5;
                                     font-size: 9px;
                                     vertical-alignment: center;
@@ -370,7 +372,7 @@ export component MainWindow inherits Window {
                             }
                         }
                         Text {
-                            text: "A duração e as miniaturas reais serão preenchidas pelo leitor de mídia.";
+                            text: "Os segmentos e miniaturas detalhados serão desenhados pelo motor de timeline.";
                             color: #777780;
                             font-size: 9px;
                         }

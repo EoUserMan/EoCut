@@ -2,10 +2,12 @@ package com.eouser.eocut;
 
 import android.app.NativeActivity;
 import android.content.Intent;
+import android.content.ClipData;
 import android.database.Cursor;
 import android.net.Uri;
 import android.provider.OpenableColumns;
 import android.webkit.MimeTypeMap;
+import android.media.MediaMetadataRetriever;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -26,6 +28,7 @@ public class EoCutActivity extends NativeActivity {
             intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[] {
                 "video/*", "image/*", "audio/*"
             });
+            intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivityForResult(intent, REQUEST_MEDIA);
         });
@@ -37,11 +40,24 @@ public class EoCutActivity extends NativeActivity {
         if (requestCode != REQUEST_MEDIA) {
             return;
         }
-        if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+        if (resultCode != RESULT_OK || data == null) {
             nativeOnMediaError("Nenhum arquivo foi selecionado.");
             return;
         }
-        copySelectedFile(data.getData());
+
+        ClipData clipData = data.getClipData();
+        if (clipData != null) {
+            for (int index = 0; index < clipData.getItemCount(); index++) {
+                Uri uri = clipData.getItemAt(index).getUri();
+                if (uri != null) {
+                    copySelectedFile(uri);
+                }
+            }
+        } else if (data.getData() != null) {
+            copySelectedFile(data.getData());
+        } else {
+            nativeOnMediaError("Nenhum arquivo foi selecionado.");
+        }
     }
 
     private void copySelectedFile(Uri uri) {
@@ -71,7 +87,8 @@ public class EoCutActivity extends NativeActivity {
                     output.write(buffer, 0, count);
                 }
                 output.flush();
-                nativeOnMediaPicked(destination.getAbsolutePath(), mimeType, displayName);
+                long durationMs = readDurationMs(destination, mimeType);
+                nativeOnMediaPicked(destination.getAbsolutePath(), mimeType, displayName, durationMs);
             } catch (Exception exception) {
                 if (destination.exists()) {
                     //noinspection ResultOfMethodCallIgnored
@@ -82,6 +99,35 @@ public class EoCutActivity extends NativeActivity {
                     : exception.getMessage());
             }
         });
+    }
+
+    private long readDurationMs(File file, String mimeType) {
+        if (!mimeType.startsWith("video/") && !mimeType.startsWith("audio/")) {
+            return 5_000L;
+        }
+
+        MediaMetadataRetriever retriever = new MediaMetadataRetriever();
+        try {
+            retriever.setDataSource(file.getAbsolutePath());
+            String value = retriever.extractMetadata(
+                MediaMetadataRetriever.METADATA_KEY_DURATION
+            );
+            if (value != null) {
+                long duration = Long.parseLong(value);
+                if (duration > 0) {
+                    return duration;
+                }
+            }
+        } catch (Exception ignored) {
+            // Keep the short provisional duration when the container cannot be probed.
+        } finally {
+            try {
+                retriever.release();
+            } catch (Exception ignored) {
+                // Nothing else to release.
+            }
+        }
+        return 5_000L;
     }
 
     private String queryDisplayName(Uri uri) {
@@ -111,7 +157,7 @@ public class EoCutActivity extends NativeActivity {
         return extension == null ? ".bin" : "." + extension;
     }
 
-    private static native void nativeOnMediaPicked(String absolutePath, String mimeType, String displayName);
+    private static native void nativeOnMediaPicked(String absolutePath, String mimeType, String displayName, long durationMs);
     private static native void nativeOnMediaError(String message);
 
     @Override

@@ -10,9 +10,11 @@ Implemented in this repository:
 - Rust workspace with a reusable editing-project core.
 - Slint-based dark editor interface.
 - Android NativeActivity packaging configuration for arm64.
-- Android document picker for video, image and audio files.
+- Android document picker supports selecting multiple video, image and audio files.
 - Selected files are copied into the app's private import folder.
-- Imported media is added to the project timeline model.
+- Android metadata probing reads duration for supported video and audio files; five seconds is a fallback if duration metadata is unavailable.
+- Video and image clips are routed to the video track, and audio clips to a separate audio track.
+- The editor displays live media and track counts.
 - Non-destructive project data for effects and animation keyframes.
 - Split-last-clip operation.
 - Save project as a JSON-based .eocut document.
@@ -21,7 +23,7 @@ Implemented in this repository:
 ## Important current limitations
 
 This is an early functional foundation, not a complete CapCut replacement yet:
-- Imported video duration is temporarily set to five seconds until media probing is integrated.
+- The timeline currently shows track summaries rather than fully interactive clip blocks with thumbnails and drag handles.
 - The preview does not decode or play imported media yet.
 - Effect and animation settings are stored non-destructively in the project model, but are not rendered into pixels yet.
 - Text layers, audio mixing, thumbnails, waveform generation, undo/redo, and final export are not implemented yet.
@@ -39,7 +41,7 @@ This is an early functional foundation, not a complete CapCut replacement yet:
 
 ~~~bash
 cargo fmt --all
-cargo test --workspace
+cargo test -p eocut-core
 cargo run -p eocut-app
 ~~~
 

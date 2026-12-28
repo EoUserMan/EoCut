@@ -185,8 +185,33 @@ fn run_ui() {
         };
         let state = timer_state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         window.set_status(state.status.clone().into());
+        window.set_project_name(state.project.name.clone().into());
         window.set_media_count_label(
             format!("{} arquivo(s)", state.project.clip_count()).into(),
+        );
+        let video_count = state.project.tracks
+            .iter()
+            .find(|track| track.name == "Vídeo 1")
+            .map(|track| track.clips.len())
+            .unwrap_or(0);
+        let audio_count = state.project.tracks
+            .iter()
+            .find(|track| track.name == "Áudio 1")
+            .map(|track| track.clips.len())
+            .unwrap_or(0);
+        window.set_video_track_summary(
+            if video_count == 0 {
+                "Nenhum clipe de vídeo ou foto".into()
+            } else {
+                format!("{video_count} clipe(s) de vídeo/foto").into()
+            }
+        );
+        window.set_audio_track_summary(
+            if audio_count == 0 {
+                "Nenhum clipe de áudio".into()
+            } else {
+                format!("{audio_count} clipe(s) de áudio").into()
+            }
         );
         let summary = if state.recent_files.is_empty() {
             "Sua mídia importada aparecerá aqui.".to_string()

@@ -1,0 +1,420 @@
+import { Button, ScrollView } from "std-widgets.slint";
+
+component ActionButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary: false;
+    in property <bool> disabled: false;
+    callback clicked();
+
+    height: 42px;
+    min-width: 76px;
+    background: root.disabled ? #29292e : (root.primary ? #f4f4f5 : #24242b);
+    border-radius: 12px;
+
+    Text {
+        text: root.label;
+        color: root.disabled ? #77777f : (root.primary ? #111114 : #f4f4f5);
+        font-size: 12px;
+        font-weight: 650;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    TouchArea {
+        enabled: !root.disabled;
+        clicked => { root.clicked(); }
+    }
+}
+
+component ToolTile inherits Rectangle {
+    in property <string> glyph;
+    in property <string> label;
+    callback clicked();
+
+    width: 68px;
+    height: 66px;
+    background: #1b1b21;
+    border-radius: 12px;
+
+    VerticalLayout {
+        alignment: center;
+        spacing: 4px;
+        Text {
+            text: root.glyph;
+            color: #f4f4f5;
+            font-size: 20px;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: root.label;
+            color: #bdbdc5;
+            font-size: 10px;
+            horizontal-alignment: center;
+        }
+    }
+
+    TouchArea { clicked => { root.clicked(); } }
+}
+
+export component MainWindow inherits Window {
+    title: "EoCut";
+    preferred-width: 430px;
+    preferred-height: 920px;
+    min-width: 350px;
+    min-height: 650px;
+    background: #0b0b0e;
+
+    in-out property <string> project-name: "Meu primeiro vídeo";
+    in-out property <string> status: "Importe vídeos ou fotos para começar.";
+    in-out property <string> media-count-label: "0 arquivos na timeline";
+    in-out property <string> media-list-text: "Sua mídia importada aparecerá aqui.";
+    in-out property <string> active-panel: "Mídia";
+    callback import-media();
+    callback save-project();
+    callback new-project();
+    callback split-last-clip();
+    callback apply-effect(string);
+    callback add-animation(string);
+    callback select-panel(string);
+    callback export-project();
+    callback preview-project();
+
+    VerticalLayout {
+        spacing: 0px;
+
+        Rectangle {
+            height: 62px;
+            background: #121216;
+            HorizontalLayout {
+                padding: 12px;
+                spacing: 10px;
+                alignment: center;
+                VerticalLayout {
+                    spacing: 0px;
+                    Text {
+                        text: "EoCut";
+                        color: #ffffff;
+                        font-size: 21px;
+                        font-weight: 800;
+                    }
+                    Text {
+                        text: "EDITOR DE VÍDEO";
+                        color: #9b9ba5;
+                        font-size: 8px;
+                        letter-spacing: 1px;
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                ActionButton {
+                    label: "Novo";
+                    clicked => { root.new-project(); }
+                }
+                ActionButton {
+                    label: "Salvar";
+                    primary: true;
+                    clicked => { root.save-project(); }
+                }
+            }
+        }
+
+        ScrollView {
+            VerticalLayout {
+                padding: 14px;
+                spacing: 12px;
+
+                HorizontalLayout {
+                    alignment: center;
+                    Text {
+                        text: root.project-name;
+                        color: #f4f4f5;
+                        font-size: 15px;
+                        font-weight: 700;
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    Text {
+                        text: "1080p  •  30 FPS";
+                        color: #9b9ba5;
+                        font-size: 10px;
+                    }
+                }
+
+                Rectangle {
+                    height: 186px;
+                    background: #050506;
+                    border-radius: 16px;
+                    border-width: 1px;
+                    border-color: #292930;
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 8px;
+                        Text {
+                            text: "PRÉVIA DO PROJETO";
+                            color: #777780;
+                            font-size: 10px;
+                            letter-spacing: 1px;
+                        }
+                        Rectangle {
+                            width: 48px;
+                            height: 48px;
+                            border-radius: 24px;
+                            background: #222229;
+                            border-width: 1px;
+                            border-color: #41414b;
+                            Text {
+                                text: "▶";
+                                color: #ffffff;
+                                font-size: 19px;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            TouchArea { clicked => { root.preview-project(); } }
+                        }
+                        Text {
+                            text: "A reprodução será ativada com o decodificador de mídia.";
+                            color: #777780;
+                            font-size: 10px;
+                            horizontal-alignment: center;
+                        }
+                    }
+                }
+
+                Rectangle {
+                    height: 40px;
+                    background: #17171d;
+                    border-radius: 10px;
+                    HorizontalLayout {
+                        padding: 9px;
+                        spacing: 8px;
+                        Text { text: "●"; color: #a78bfa; font-size: 11px; }
+                        Text {
+                            text: root.status;
+                            color: #d4d4dc;
+                            font-size: 10px;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    alignment: center;
+                    Text {
+                        text: "MÍDIA DO PROJETO";
+                        color: #e6e6eb;
+                        font-size: 11px;
+                        font-weight: 700;
+                        letter-spacing: 0.5px;
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    Text {
+                        text: root.media-count-label;
+                        color: #9999a3;
+                        font-size: 10px;
+                    }
+                }
+
+                Rectangle {
+                    background: #15151a;
+                    border-radius: 12px;
+                    padding: 10px;
+                    min-height: 60px;
+                    VerticalLayout {
+                        spacing: 5px;
+                        Text {
+                            text: root.media-list-text;
+                            color: #bdbdc6;
+                            font-size: 10px;
+                        }
+                        ActionButton {
+                            label: "+  Importar vídeos, fotos e áudio";
+                            primary: true;
+                            clicked => { root.import-media(); }
+                        }
+                    }
+                }
+
+                Text {
+                    text: "FERRAMENTAS";
+                    color: #e6e6eb;
+                    font-size: 11px;
+                    font-weight: 700;
+                    letter-spacing: 0.5px;
+                }
+
+                HorizontalLayout {
+                    spacing: 7px;
+                    ToolTile { glyph: "▣"; label: "Mídia"; clicked => { root.select-panel("Mídia"); } }
+                    ToolTile { glyph: "T"; label: "Texto"; clicked => { root.select-panel("Texto"); } }
+                    ToolTile { glyph: "♫"; label: "Áudio"; clicked => { root.select-panel("Áudio"); } }
+                    ToolTile { glyph: "✧"; label: "Efeitos"; clicked => { root.select-panel("Efeitos"); } }
+                    ToolTile { glyph: "⌁"; label: "Animação"; clicked => { root.select-panel("Animação"); } }
+                }
+
+                Rectangle {
+                    background: #15151a;
+                    border-radius: 12px;
+                    padding: 10px;
+                    VerticalLayout {
+                        spacing: 8px;
+                        HorizontalLayout {
+                            Text {
+                                text: "EFEITOS RÁPIDOS";
+                                color: #e6e6eb;
+                                font-size: 10px;
+                                font-weight: 700;
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                            Text { text: "Não destrutivos"; color: #777780; font-size: 9px; }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            ActionButton { label: "Brilho"; clicked => { root.apply-effect("Brilho"); } }
+                            ActionButton { label: "Contraste"; clicked => { root.apply-effect("Contraste"); } }
+                            ActionButton { label: "Saturação"; clicked => { root.apply-effect("Saturação"); } }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            ActionButton { label: "P&B"; clicked => { root.apply-effect("Preto e branco"); } }
+                            ActionButton { label: "Sépia"; clicked => { root.apply-effect("Sépia"); } }
+                            ActionButton { label: "Desfoque"; clicked => { root.apply-effect("Desfoque"); } }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    background: #15151a;
+                    border-radius: 12px;
+                    padding: 10px;
+                    VerticalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: "ANIMAÇÕES";
+                            color: #e6e6eb;
+                            font-size: 10px;
+                            font-weight: 700;
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            ActionButton { label: "Fade In"; clicked => { root.add-animation("Fade In"); } }
+                            ActionButton { label: "Fade Out"; clicked => { root.add-animation("Fade Out"); } }
+                            ActionButton { label: "Zoom In"; clicked => { root.add-animation("Zoom In"); } }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            ActionButton { label: "Zoom Out"; clicked => { root.add-animation("Zoom Out"); } }
+                            ActionButton { label: "Deslizar"; clicked => { root.add-animation("Deslizar"); } }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    alignment: center;
+                    Text {
+                        text: "TIMELINE";
+                        color: #e6e6eb;
+                        font-size: 11px;
+                        font-weight: 700;
+                        letter-spacing: 0.5px;
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    ActionButton {
+                        label: "Dividir último clipe";
+                        clicked => { root.split-last-clip(); }
+                    }
+                }
+
+                Rectangle {
+                    background: #15151a;
+                    border-radius: 12px;
+                    padding: 9px;
+                    VerticalLayout {
+                        spacing: 7px;
+                        HorizontalLayout {
+                            spacing: 7px;
+                            Text { text: "V1"; color: #a78bfa; font-size: 10px; font-weight: 700; }
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                height: 38px;
+                                background: #272333;
+                                border-radius: 6px;
+                                border-width: 1px;
+                                border-color: #4a3d68;
+                                Text {
+                                    text: "Clipes de vídeo e fotos";
+                                    color: #d8ccf5;
+                                    font-size: 10px;
+                                    vertical-alignment: center;
+                                    horizontal-alignment: center;
+                                }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 7px;
+                            Text { text: "A1"; color: #82c8ba; font-size: 10px; font-weight: 700; }
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                height: 28px;
+                                background: #1d302f;
+                                border-radius: 6px;
+                                border-width: 1px;
+                                border-color: #315b56;
+                                Text {
+                                    text: "Faixa de áudio";
+                                    color: #b6ddd5;
+                                    font-size: 9px;
+                                    vertical-alignment: center;
+                                    horizontal-alignment: center;
+                                }
+                            }
+                        }
+                        Text {
+                            text: "A duração e as miniaturas reais serão preenchidas pelo leitor de mídia.";
+                            color: #777780;
+                            font-size: 9px;
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    ActionButton {
+                        label: "Salvar projeto";
+                        primary: true;
+                        clicked => { root.save-project(); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    ActionButton {
+                        label: "Exportar";
+                        disabled: true;
+                    }
+                }
+
+                Text {
+                    text: "Exportação e prévia ainda precisam do motor de decodificação/renderização. Seus arquivos importados e ajustes de timeline podem ser salvos como projeto.";
+                    color: #777780;
+                    font-size: 9px;
+                }
+            }
+        }
+
+        Rectangle {
+            height: 52px;
+            background: #121216;
+            HorizontalLayout {
+                padding: 12px;
+                alignment: center;
+                Text {
+                    text: "EOUSER  •  EOCUT 0.1.0";
+                    color: #777780;
+                    font-size: 9px;
+                    letter-spacing: 0.7px;
+                }
+                Rectangle { horizontal-stretch: 1; }
+                Text {
+                    text: root.active-panel;
+                    color: #c4b5fd;
+                    font-size: 10px;
+                    font-weight: 700;
+                }
+            }
+        }
+    }
+}

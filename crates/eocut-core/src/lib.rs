@@ -146,12 +146,19 @@ impl Project {
             height: 1080,
             frame_rate_num: 30,
             frame_rate_den: 1,
-            tracks: vec![Track {
-                id: ItemId::new(1),
-                name: "Vídeo 1".into(),
-                clips: Vec::new(),
-            }],
-            next_id: 2,
+            tracks: vec![
+                Track {
+                    id: ItemId::new(1),
+                    name: "Vídeo 1".into(),
+                    clips: Vec::new(),
+                },
+                Track {
+                    id: ItemId::new(2),
+                    name: "Áudio 1".into(),
+                    clips: Vec::new(),
+                },
+            ],
+            next_id: 3,
         }
     }
 
@@ -187,7 +194,20 @@ impl Project {
         let id = ItemId::new(self.next_id);
         self.next_id = self.next_id.saturating_add(1);
 
-        let track = self.tracks.first_mut().ok_or(ProjectError::MissingTrack)?;
+        let desired_track = if kind == MediaKind::Audio {
+            "Áudio 1"
+        } else {
+            "Vídeo 1"
+        };
+        let track_index = self
+            .tracks
+            .iter()
+            .position(|track| track.name == desired_track)
+            .unwrap_or(0);
+        let track = self
+            .tracks
+            .get_mut(track_index)
+            .ok_or(ProjectError::MissingTrack)?;
         let timeline_start_ms = track
             .clips
             .last()
@@ -300,7 +320,7 @@ mod tests {
     fn new_project_has_a_default_track() {
         let project = Project::new("Teste");
         assert_eq!(project.frame_rate(), 30.0);
-        assert_eq!(project.tracks.len(), 1);
+        assert_eq!(project.tracks.len(), 2);
         assert_eq!(project.clip_count(), 0);
     }
 
@@ -311,6 +331,17 @@ mod tests {
         project.add_media("two.jpg", "two.jpg", MediaKind::Image, 3_000).unwrap();
         assert_eq!(project.clip_count(), 2);
         assert_eq!(project.timeline_duration_ms(), 7_000);
+    }
+
+    #[test]
+    fn audio_is_routed_to_its_own_track() {
+        let mut project = Project::new("Teste");
+        project
+            .add_media("voice.mp3", "voice.mp3", MediaKind::Audio, 8_000)
+            .unwrap();
+        assert!(project.tracks[0].clips.is_empty());
+        assert_eq!(project.tracks[1].clips.len(), 1);
+        assert_eq!(project.tracks[1].clips[0].kind, MediaKind::Audio);
     }
 
     #[test]

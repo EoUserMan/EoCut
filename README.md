@@ -1,45 +1,63 @@
 # EoCut
 
-**EoCut** is an open-source, Rust-first video editor project for Android.
+**EoCut** is a Rust-first video editor project for Android, created by EoUser.
 
-The goal is to build a capable mobile editor with a clean dark interface and no paywall on essential editing tools.
+The project aims to provide a capable mobile editing workflow without putting essential tools behind a subscription.
 
-## Project status
+## Current milestone: 0.1.0 foundation
 
-Early development — foundational architecture only. The editing engine, Android interface, media import, timeline, preview and export are not implemented yet.
+Implemented in this repository:
+- Rust workspace with a reusable editing-project core.
+- Slint-based dark editor interface.
+- Android NativeActivity packaging configuration for arm64.
+- Android document picker for video, image and audio files.
+- Selected files are copied into the app's private import folder.
+- Imported media is added to the project timeline model.
+- Non-destructive project data for effects and animation keyframes.
+- Split-last-clip operation.
+- Save project as a JSON-based .eocut document.
+- GitHub Actions workflow to build an arm64 APK artifact.
 
-## Planned features
+## Important current limitations
 
-- Import videos, images and audio from Android
-- Multi-track timeline with trim, split, move and reorder
-- Text, overlays, transitions and basic effects
-- Preview playback and project autosave
-- Export with selectable resolution, frame rate and quality
-- Hardware-accelerated processing where supported
-- Essential editing features available without a subscription
+This is an early functional foundation, not a complete CapCut replacement yet:
+- Imported video duration is temporarily set to five seconds until media probing is integrated.
+- The preview does not decode or play imported media yet.
+- Effect and animation settings are stored non-destructively in the project model, but are not rendered into pixels yet.
+- Text layers, audio mixing, thumbnails, waveform generation, undo/redo, and final export are not implemented yet.
+- The Android build workflow must complete successfully and the APK must be tested on a physical device before a release can be called working.
 
-## Technology direction
+## Technology
 
-- **Rust** for the editing engine and shared application logic
-- **Slint** for a Rust-native cross-platform UI, subject to Android integration validation
-- **FFmpeg** for media probing, decoding, encoding and muxing, with licensing reviewed before distribution
-- Android platform integration for media permissions, file picker and hardware capabilities
+- **Rust** — project model and application logic.
+- **Slint 1.19** — native user interface.
+- **Android NativeActivity** — Android runtime integration.
+- **Android Storage Access Framework** — user-selected media import without broad storage access.
+- **FFmpeg** — planned for probing, decoding, effects processing and export; not yet linked.
 
-The UI framework and media backend are deliberate early choices to validate with a small Android proof of concept before building the full editor.
+## Build and test the Rust workspace
 
-## Repository layout
-
-```text
-crates/
-  eocut-core/     Shared editing domain and project model
-```
-
-## Build the core crate
-
-```bash
+~~~bash
+cargo fmt --all
 cargo test --workspace
-```
+cargo run -p eocut-app
+~~~
+
+## Build the Android APK
+
+The GitHub Actions workflow .github/workflows/android.yml builds an arm64 APK and uploads it as an artifact.
+
+For a local build, install the Android SDK/NDK, add the aarch64-linux-android Rust target, install cargo-apk2, then run:
+
+~~~bash
+cd crates/eocut-app
+cargo apk2 build --target aarch64-linux-android --lib --release
+~~~
+
+## Project format
+
+Projects are saved as readable JSON with the .eocut extension. The format stores project settings, tracks, clips, effects and animation keyframes.
 
 ## License
 
-License is not selected yet. Do not assume permission to redistribute third-party codecs or assets.
+The project license has not been selected yet. Third-party libraries, codecs and media assets must keep their respective licenses.

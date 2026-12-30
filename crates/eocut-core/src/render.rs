@@ -2,6 +2,23 @@ use image::{GenericImageView, Rgba, RgbaImage};
 
 use crate::{AnimatedProperty, AnimationTrack, Clip, EffectKind, Interpolation};
 
+/// Decoded source image reused between preview frames.
+#[derive(Debug)]
+pub struct DecodedImage {
+    pixels: RgbaImage,
+}
+
+/// Decodes a still-image source once so playback does not reopen it per frame.
+pub fn decode_image(source: &str) -> Result<DecodedImage, String> {
+    let pixels = image::open(source)
+        .map_err(|error| format!("Não foi possível abrir a imagem {source}: {error}"))?
+        .into_rgba8();
+    if pixels.width() == 0 || pixels.height() == 0 {
+        return Err("A imagem importada está vazia.".into());
+    }
+    Ok(DecodedImage { pixels })
+}
+
 /// A CPU-rendered RGBA frame ready to be handed to Slint.
 #[derive(Debug, Clone)]
 pub struct RenderedFrame {
@@ -104,9 +121,32 @@ pub fn render_image_frame(
         return Err("Dimensão de prévia inválida.".into());
     }
 
-    let source = image::open(&clip.source)
-        .map_err(|error| format!("Não foi possível abrir a imagem {}: {error}", clip.source))?
-        .into_rgba8();
+    let decoded = decode_image(&clip.source)?;
+    render_decoded_image_frame(
+        &decoded,
+        clip,
+        time_ms,
+        project_width,
+        project_height,
+        output_width,
+        output_height,
+    )
+}
+
+/// Renders a frame from an already-decoded still image.
+pub fn render_decoded_image_frame(
+    decoded: &DecodedImage,
+    clip: &Clip,
+    time_ms: u64,
+    project_width: u32,
+    project_height: u32,
+    output_width: u32,
+    output_height: u32,
+) -> Result<RenderedFrame, String> {
+    if output_width == 0 || output_height == 0 || project_width == 0 || project_height == 0 {
+        return Err("Dimensão de prévia inválida.".into());
+    }
+    let source = &decoded.pixels;
     let (source_width, source_height) = source.dimensions();
     if source_width == 0 || source_height == 0 {
         return Err("A imagem importada está vazia.".into());
@@ -142,7 +182,7 @@ pub fn render_image_frame(
                 continue;
             }
 
-            let mut pixel = sample_pixel(&source, sx, sy, clip);
+            let mut pixel = sample_pixel(source, sx, sy, clip);
             apply_effects(&mut pixel, clip, x, y, output_width, output_height);
             pixel.0[3] = (pixel.0[3] as f32 * transform.opacity).round().clamp(0.0, 255.0) as u8;
             output.put_pixel(x, y, pixel);

@@ -67,11 +67,11 @@ pub fn interpret_prompt(prompt: &str) -> PromptPlan {
     if contains_any(&text, &["fade out", "desaparecer suavemente", "sumir suavemente"]) {
         push_animation(&mut actions, "Fade Out");
     }
-    if contains_any(&text, &["zoom in", "aproximar", "dar zoom", "zoom"]) {
-        push_animation(&mut actions, "Zoom In");
-    }
-    if contains_any(&text, &["zoom out", "afastar"]) {
+    let asks_zoom_out = contains_any(&text, &["zoom out", "afastar"]);
+    if asks_zoom_out {
         push_animation(&mut actions, "Zoom Out");
+    } else if contains_any(&text, &["zoom in", "aproximar", "dar zoom", "zoom"]) {
+        push_animation(&mut actions, "Zoom In");
     }
     if contains_any(&text, &["deslizar", "slide", "entrar pela esquerda"]) {
         push_animation(&mut actions, "Deslizar");
@@ -156,6 +156,13 @@ mod tests {
         assert!(plan.actions.contains(&PromptAction::AddEffect(EffectKind::Grayscale)));
         assert!(plan.actions.contains(&PromptAction::AddEffect(EffectKind::Contrast)));
         assert!(plan.actions.contains(&PromptAction::AddAnimation("Zoom In")));
+    }
+
+    #[test]
+    fn zoom_out_does_not_also_add_zoom_in() {
+        let plan = interpret_prompt("Faça zoom out");
+        assert!(plan.actions.contains(&PromptAction::AddAnimation("Zoom Out")));
+        assert!(!plan.actions.contains(&PromptAction::AddAnimation("Zoom In")));
     }
 
     #[test]

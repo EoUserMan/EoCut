@@ -25,26 +25,34 @@ const responseSchema = {
         type: "object",
         additionalProperties: false,
         properties: {
-          type: { type: "string", enum: ["animation", "effect", "split"] },
+          type: { type: "string", enum: ["animation", "effect", "split", "trim_start", "trim_end", "delete", "duplicate", "move"] },
           value: { type: "string", enum: [...animationPresets, ...effectPresets, "none"] },
+          clip_id: { type: "integer", minimum: 0 },
+          time_ms: { type: "integer", minimum: 0 },
           intensity: { type: "number", minimum: 0, maximum: 1 },
         },
-        required: ["type", "value", "intensity"],
+        required: ["type", "value", "clip_id", "time_ms", "intensity"],
       },
     },
   },
   required: ["summary", "actions"],
 };
 
-const systemPrompt = "Você é o EO AI, assistente de edição de vídeo do EoCut. " +
-  "Interprete pedidos em português ou inglês e retorne somente um plano JSON. " +
-  "Operações: animation com presets " + animationPresets.join(", ") +
-  "; effect com efeitos " + effectPresets.join(", ") +
-  "; split com value none. Intensidade vai de 0 a 1. " +
-  "Não invente arquivos, clipes ou recursos. Não diga que gerou imagens, vídeos, personagens ou poses: " +
-  "este endpoint apenas cria operações de edição no projeto. Se o pedido exigir geração de mídia, " +
-  "áudio, legendas, recorte, transições ou recurso não suportado, explique em summary e não inclua essa ação. " +
-  "Crie no máximo 20 ações e prefira operações não destrutivas.";
+const systemPrompt = "Você é o EO AI, agente de edição do EoCut. " +
+  "Converta pedidos em português ou inglês em uma sequência JSON de operações reais na timeline. " +
+  "Escolha os clipes usando exatamente os IDs que aparecem no contexto; nunca invente IDs. " +
+  "Operações: animation (presets " + animationPresets.join(", ") +
+  "); effect (efeitos " + effectPresets.join(", ") +
+  "); split (divide no deslocamento local time_ms); trim_start (remove time_ms do começo); " +
+  "trim_end (remove time_ms do final); delete (remove); duplicate (duplica após o original); " +
+  "move (move para a posição absoluta time_ms na timeline). " +
+  "Para animation/effect, informe clip_id. Para split e trims, informe também time_ms. " +
+  "Para delete/duplicate use time_ms=0. Para move, time_ms é a nova posição em milissegundos. " +
+  "Use value none nas operações estruturais; intensity de 0 a 1. Combine até 30 ações. " +
+  "Não diga que fez algo fora desta lista. Ainda não há decodificação/exportação real de vídeo e áudio, " +
+  "texto/legendas, geração de novos quadros de personagens, remoção de fundo ou transições. " +
+  "Se o pedido exigir recurso ausente, explique isso no summary sem fingir que concluiu. " +
+  "Se não houver clipes, peça que a pessoa importe mídia. Prefira edições não destrutivas quando possível.";
 
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -132,16 +140,24 @@ export default {
       return json({ error: "AI provider returned malformed JSON." }, 502);
     }
 
-    const actions = Array.isArray(plan.actions) ? plan.actions.slice(0, 20) : [];
+    const actions = Array.isArray(plan.actions) ? plan.actions.slice(0, 30) : [];
     const validActions = actions.filter((action) => {
       if (!action || typeof action !== "object") return false;
-      if (action.type === "animation") return animationPresets.includes(action.value as typeof animationPresets[number]);
-      if (action.type === "effect") return effectPresets.includes(action.value as typeof effectPresets[number]);
-      if (action.type === "split") return action.value === "none";
+      const clipId = Number(action.clip_id);
+      const timeMs = Number(action.time_ms);
+      if (!Number.isSafeInteger(clipId) || clipId < 0) return false;
+      if (!Number.isSafeInteger(timeMs) || timeMs < 0) return false;
+      if (action.type === "animation") return clipId > 0 && animationPresets.includes(action.value as typeof animationPresets[number]);
+      if (action.type === "effect") return clipId > 0 && effectPresets.includes(action.value as typeof effectPresets[number]);
+      if (action.type === "split" || action.type === "trim_start" || action.type === "trim_end") return clipId > 0 && timeMs > 0 && action.value === "none";
+      if (action.type === "delete" || action.type === "duplicate") return clipId > 0 && timeMs === 0 && action.value === "none";
+      if (action.type === "move") return clipId > 0 && action.value === "none";
       return false;
     }).map((action) => ({
       type: action.type,
       value: action.value,
+      clip_id: Number(action.clip_id),
+      time_ms: Number(action.time_ms),
       intensity: Math.max(0, Math.min(1, Number(action.intensity) || 0.5)),
     }));
 

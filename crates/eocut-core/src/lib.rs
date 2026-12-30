@@ -6,6 +6,9 @@
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+mod assistant;
+pub use assistant::{PromptAction, PromptPlan, interpret_prompt};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct ItemId(pub u64);
@@ -64,6 +67,8 @@ pub enum AnimatedProperty {
     Opacity,
     Scale,
     PositionX,
+    PositionY,
+    RotationDegrees,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,6 +89,9 @@ pub struct Keyframe {
 pub struct AnimationTrack {
     pub property: AnimatedProperty,
     pub keyframes: Vec<Keyframe>,
+    /// Repeats the keyframe sequence while the clip is playing.
+    #[serde(default)]
+    pub looped: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -248,7 +256,7 @@ impl Project {
         Ok(())
     }
 
-    /// Adds a non-destructive two-keyframe animation preset to the last clip.
+    /// Adds a non-destructive animation preset to the last video/image clip.
     pub fn add_animation_preset(&mut self, label: &str) -> Result<(), ProjectError> {
         let clip = self
             .tracks
@@ -257,29 +265,99 @@ impl Project {
             .ok_or(ProjectError::NoClip)?;
 
         let (property, from, to) = match label {
-            "Fade In" => (AnimatedProperty::Opacity, 0.0, 1.0),
-            "Fade Out" => (AnimatedProperty::Opacity, 1.0, 0.0),
-            "Zoom In" => (AnimatedProperty::Scale, 1.0, 1.2),
-            "Zoom Out" => (AnimatedProperty::Scale, 1.2, 1.0),
-            "Deslizar" => (AnimatedProperty::PositionX, 80.0, 0.0),
-            _ => return Err(ProjectError::UnknownPreset),
+            "Fade In" => (Some(AnimatedProperty::Opacity), 0.0, 1.0),
+            "Fade Out" => (Some(AnimatedProperty::Opacity), 1.0, 0.0),
+            "Zoom In" => (Some(AnimatedProperty::Scale), 1.0, 1.2),
+            "Zoom Out" => (Some(AnimatedProperty::Scale), 1.2, 1.0),
+            "Deslizar" => (Some(AnimatedProperty::PositionX), 80.0, 0.0),
+            "Girar" => (Some(AnimatedProperty::RotationDegrees), 0.0, 360.0),
+            _ => (None, 0.0, 0.0),
         };
 
-        clip.animations.push(AnimationTrack {
-            property,
-            keyframes: vec![
-                Keyframe {
-                    time_ms: 0,
-                    value: from,
+        if let Some(property) = property {
+            clip.animations.push(AnimationTrack {
+                property,
+                keyframes: vec![
+                    Keyframe {
+                        time_ms: 0,
+                        value: from,
+                        interpolation: Interpolation::EaseInOut,
+                    },
+                    Keyframe {
+                        time_ms: clip.duration_ms.min(700),
+                        value: to,
+                        interpolation: Interpolation::EaseInOut,
+                    },
+                ],
+                looped: false,
+            });
+            return Ok(());
+        }
+
+        let period_ms = clip.duration_ms.min(700).max(120);
+        let mut add_looping_track = |property: AnimatedProperty, values: &[f32]| {
+            let last_index = values.len().saturating_sub(1).max(1) as u64;
+            let keyframes = values
+                .iter()
+                .enumerate()
+                .map(|(index, value)| Keyframe {
+                    time_ms: period_ms.saturating_mul(index as u64) / last_index,
+                    value: *value,
                     interpolation: Interpolation::EaseInOut,
-                },
-                Keyframe {
-                    time_ms: clip.duration_ms.min(700),
-                    value: to,
-                    interpolation: Interpolation::EaseInOut,
-                },
-            ],
-        });
+                })
+                .collect();
+            clip.animations.push(AnimationTrack {
+                property,
+                keyframes,
+                looped: true,
+            });
+        };
+
+        match label {
+            "Corrida (Tween)" | "Corrida Tween" | "Corrida Baldi" => {
+                // A still image gets a looping whole-layer run tween (bob, sway,
+                // tiny horizontal movement and scale pulse). Articulated legs
+                // require multiple source poses or a connected generative model.
+                add_looping_track(
+                    AnimatedProperty::PositionY,
+                    &[0.0, -10.0, 0.0, -8.0, 0.0, -10.0, 0.0],
+                );
+                add_looping_track(
+                    AnimatedProperty::PositionX,
+                    &[0.0, 2.0, 0.0, -2.0, 0.0, 2.0, 0.0],
+                );
+                add_looping_track(
+                    AnimatedProperty::RotationDegrees,
+                    &[-3.0, 4.0, -3.0, 4.0, -3.0, 4.0, -3.0],
+                );
+                add_looping_track(
+                    AnimatedProperty::Scale,
+                    &[1.0, 1.025, 1.0, 1.02, 1.0, 1.025, 1.0],
+                );
+            }
+            "Tremor" => {
+                add_looping_track(
+                    AnimatedProperty::RotationDegrees,
+                    &[-5.0, 5.0, -4.0, 4.0, 0.0],
+                );
+                add_looping_track(
+                    AnimatedProperty::PositionX,
+                    &[-3.0, 3.0, -2.0, 2.0, 0.0],
+                );
+            }
+            "Quicar" => {
+                add_looping_track(
+                    AnimatedProperty::PositionY,
+                    &[0.0, -24.0, 0.0, -12.0, 0.0],
+                );
+                add_looping_track(
+                    AnimatedProperty::Scale,
+                    &[1.0, 0.94, 1.0, 0.97, 1.0],
+                );
+            }
+            _ => return Err(ProjectError::UnknownPreset),
+        }
+
         Ok(())
     }
 
@@ -354,6 +432,20 @@ mod tests {
         assert_eq!(clip.effects.len(), 1);
         assert_eq!(clip.animations.len(), 1);
         assert_eq!(clip.animations[0].keyframes.len(), 2);
+    }
+
+    #[test]
+    fn run_tween_adds_looping_position_rotation_and_scale_tracks() {
+        let mut project = Project::new("Teste");
+        project.add_media("baldi.png", "Baldi", MediaKind::Image, 3_000).unwrap();
+        project.add_animation_preset("Corrida (Tween)").unwrap();
+
+        let clip = &project.tracks[0].clips[0];
+        assert_eq!(clip.animations.len(), 4);
+        assert!(clip.animations.iter().all(|track| track.looped));
+        assert!(clip.animations.iter().any(|track| track.property == AnimatedProperty::PositionY));
+        assert!(clip.animations.iter().any(|track| track.property == AnimatedProperty::RotationDegrees));
+        assert!(clip.animations.iter().all(|track| track.keyframes.len() >= 2));
     }
 
     #[test]

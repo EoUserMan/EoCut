@@ -16,11 +16,22 @@ O Worker recebe um pedido e metadados da timeline, chama a OpenAI Responses API 
 
 Não cole a chave OpenAI no campo dentro do EoCut, em conversa, no GitHub ou no código. O campo do EoCut pede somente o token `EOCUT_ACCESS_TOKEN`, que é diferente da chave OpenAI.
 
+## Publicar o Worker pelo painel Cloudflare (sem terminal)
+
+1. No painel Cloudflare, abra **Workers & Pages → Create application → GitHub**.
+2. Conecte o GitHub e escolha o repositório `EoUserMan/EoCut`.
+3. Escolha a branch `feature/ai-prompt-workflow` para testar esta versão.
+4. Configure **Root directory** como `backend`. O nome do Worker precisa ser `eocut-ai`, igual ao campo `name` de `backend/wrangler.toml`.
+5. Deixe o Deploy command como `npx wrangler deploy` e selecione **Save and Deploy**.
+6. Após a publicação, abra o Worker e adicione os dois Secrets indicados acima em **Settings → Variables and Secrets**. Faça o Deploy das mudanças.
+7. Copie a URL HTTPS `workers.dev` que a Cloudflare mostrar.
+
+A integração GitHub do Cloudflare faz deploy automático quando recebe novos commits na branch conectada. Depois que a versão for aprovada e integrada à branch principal, altere a branch conectada para `main`.
+
 ## Conectar o EoCut ao Worker
 
-1. Publique o Worker a partir desta pasta usando `wrangler.toml`.
-2. Copie a URL HTTPS do Worker publicado.
-3. No painel EO AI do EoCut, preencha:
+1. Copie a URL HTTPS do Worker publicado.
+2. No painel EO AI do EoCut, preencha:
    - **URL do servidor**: URL HTTPS do Worker.
    - **Token EoCut do servidor**: o mesmo valor salvo no Secret `EOCUT_ACCESS_TOKEN`.
 4. Escreva o pedido de edição e toque em **Executar IA**.

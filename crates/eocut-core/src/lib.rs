@@ -9,7 +9,7 @@ use thiserror::Error;
 mod assistant;
 mod render;
 pub use assistant::{PromptAction, PromptPlan, interpret_prompt};
-pub use render::{RenderedFrame, evaluate_animation, render_image_frame};
+pub use render::{DecodedImage, RenderedFrame, decode_image, evaluate_animation, render_decoded_image_frame, render_image_frame};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]

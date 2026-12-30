@@ -1,4 +1,4 @@
-import { ScrollView } from "std-widgets.slint";
+import { LineEdit, ScrollView } from "std-widgets.slint";
 
 component ActionButton inherits Rectangle {
     in property <string> label;
@@ -73,6 +73,7 @@ export component MainWindow inherits Window {
     in-out property <string> active-panel: "Mídia";
     in-out property <string> video-track-summary: "Nenhum clipe de vídeo ou foto";
     in-out property <string> audio-track-summary: "Nenhum clipe de áudio";
+    in-out property <string> ai-prompt: "";
     callback import-media();
     callback save-project();
     callback new-project();
@@ -82,6 +83,7 @@ export component MainWindow inherits Window {
     callback select-panel(string);
     callback export-project();
     callback preview-project();
+    callback apply-prompt(string);
 
     VerticalLayout {
         spacing: 0px;
@@ -286,6 +288,54 @@ export component MainWindow inherits Window {
                 }
 
                 Rectangle {
+                    background: #17151f;
+                    border-radius: 14px;
+                    border-width: 1px;
+                    border-color: #4a3a68;
+                    VerticalLayout {
+                        padding: 11px;
+                        spacing: 8px;
+                        HorizontalLayout {
+                            Text {
+                                text: "EO AI  •  EDITOR POR PROMPT";
+                                color: #d8c4ff;
+                                font-size: 10px;
+                                font-weight: 800;
+                                letter-spacing: 0.6px;
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                            Text { text: "BETA"; color: #a78bfa; font-size: 9px; font-weight: 700; }
+                        }
+                        Text {
+                            text: "Descreva a edição. O assistente aplica efeitos e tweens compatíveis ao último clipe.";
+                            color: #aaa6b7;
+                            font-size: 9px;
+                            wrap: word-wrap;
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            LineEdit {
+                                horizontal-stretch: 1;
+                                text <=> root.ai-prompt;
+                                placeholder-text: "Ex.: faça Baldi correr estilo tweenslop";
+                                accepted => { root.apply-prompt(root.ai-prompt); }
+                            }
+                            ActionButton {
+                                label: "Aplicar";
+                                primary: true;
+                                clicked => { root.apply-prompt(root.ai-prompt); }
+                            }
+                        }
+                        Text {
+                            text: "Ações locais por prompt já disponíveis. Geração de novas poses, imagens e vídeos exige conectar a IA generativa.";
+                            color: #858091;
+                            font-size: 9px;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+
+                Rectangle {
                     background: #15151a;
                     border-radius: 12px;
                     VerticalLayout {
@@ -307,6 +357,12 @@ export component MainWindow inherits Window {
                             spacing: 6px;
                             ActionButton { label: "Zoom Out"; clicked => { root.add-animation("Zoom Out"); } }
                             ActionButton { label: "Deslizar"; clicked => { root.add-animation("Deslizar"); } }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            ActionButton { label: "Tremor"; clicked => { root.add-animation("Tremor"); } }
+                            ActionButton { label: "Quicar"; clicked => { root.add-animation("Quicar"); } }
+                            ActionButton { label: "Girar"; clicked => { root.add-animation("Girar"); } }
                         }
                     }
                 }

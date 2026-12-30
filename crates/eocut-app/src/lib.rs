@@ -177,45 +177,146 @@ fn run_ui() {
         });
     }
 
+    let ai_window = weak_window.clone();
     window.on_apply_prompt(move |prompt| {
-        let plan = interpret_prompt(prompt.as_str());
-        let mut state = app_state()
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut applied = 0usize;
-        let mut failures = Vec::new();
+        let prompt_text = prompt.to_string();
+        let Some(window) = ai_window.upgrade() else {
+            return;
+        };
+        let endpoint = window.get_ai_endpoint().to_string().trim().to_string();
+        let access_token = window.get_ai_access_token().to_string();
 
-        for action in &plan.actions {
-            let result = match action {
-                PromptAction::AddAnimation(label) => {
-                    state.project.add_animation_preset(label)
+        if !endpoint.is_empty() {
+            if !endpoint.starts_with("https://") {
+                if let Ok(mut state) = app_state().lock() {
+                    state.status = "Por segurança, o servidor EO AI precisa usar HTTPS.".into();
                 }
-                PromptAction::AddEffect(effect) => {
-                    state.project.add_effect_to_last_clip(*effect, 0.5)
-                }
-                PromptAction::SplitLastClip => state.project.split_last_clip(),
+                return;
+            }
+
+            let project_context = {
+                let mut state = app_state().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                state.status = "EO AI está analisando o projeto e preparando as edições...".into();
+                serde_json::json!({
+                    "name": state.project.name,
+                    "width": state.project.width,
+                    "height": state.project.height,
+                    "frame_rate": state.project.frame_rate(),
+                    "clips": state.project.tracks.iter()
+                        .flat_map(|track| track.clips.iter())
+                        .take(40)
+                        .map(|clip| serde_json::json!({
+                            "id": clip.id.get(),
+                            "title": clip.title,
+                            "kind": format!("{:?}", clip.kind),
+                            "start_ms": clip.timeline_start_ms,
+                            "duration_ms": clip.duration_ms,
+                            "effects": clip.effects.len(),
+                            "animations": clip.animations.len()
+                        }))
+                        .collect::<Vec<_>>()
+                })
             };
 
+            std::thread::spawn(move || {
+                let request_body = serde_json::json!({
+                    "prompt": prompt_text,
+                    "project": project_context
+                });
+                let response = reqwest::blocking::Client::builder()
+                    .timeout(Duration::from_secs(90))
+                    .build()
+                    .map_err(|error| error.to_string())
+                    .and_then(|client| {
+                        let mut request = client.post(&endpoint).json(&request_body);
+                        if !access_token.is_empty() {
+                            request = request.header("x-eocut-token", &access_token);
+                        }
+                        request.send().map_err(|error| error.to_string())
+                    })
+                    .and_then(|response| {
+                        let status = response.status();
+                        if !status.is_success() {
+                            return Err(format!("Servidor EO AI respondeu HTTP {status}."));
+                        }
+                        response.json::<serde_json::Value>().map_err(|error| error.to_string())
+                    });
+
+                let result = response.and_then(|value| {
+                    let summary = value.get("summary")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or("Plano de edição recebido.")
+                        .to_string();
+                    let actions = value.get("actions")
+                        .and_then(|value| value.as_array())
+                        .cloned()
+                        .ok_or_else(|| "O servidor não retornou uma lista de ações válida.".to_string())?;
+                    Ok((summary, actions))
+                });
+
+                let _ = slint::invoke_from_event_loop(move || {
+                    let mut state = app_state().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                    match result {
+                        Ok((summary, actions)) => {
+                            let mut applied = 0usize;
+                            let mut errors = Vec::new();
+                            for action in actions.iter().take(30) {
+                                let kind = action.get("type").and_then(|value| value.as_str()).unwrap_or("");
+                                let value = action.get("value").and_then(|value| value.as_str()).unwrap_or("");
+                                let intensity = action.get("intensity").and_then(|value| value.as_f64()).unwrap_or(0.5) as f32;
+                                let result = match kind {
+                                    "animation" => state.project.add_animation_preset(value),
+                                    "effect" => match EffectKind::from_label(value) {
+                                        Some(effect) => state.project.add_effect_to_last_clip(effect, intensity),
+                                        None => Err(eocut_core::ProjectError::UnknownPreset),
+                                    },
+                                    "split" => state.project.split_last_clip(),
+                                    _ => Err(eocut_core::ProjectError::UnknownPreset),
+                                };
+                                match result {
+                                    Ok(()) => applied += 1,
+                                    Err(error) => errors.push(error.to_string()),
+                                }
+                            }
+                            state.preview_dirty = true;
+                            state.status = format!("{summary} {applied} ação(ões) aplicada(s). {}", errors.join(" "));
+                        }
+                        Err(error) => {
+                            state.status = format!("Falha ao consultar EO AI: {error}");
+                        }
+                    }
+                });
+            });
+            return;
+        }
+
+        let plan = interpret_prompt(prompt.as_str());
+        let mut state = app_state().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut applied = 0usize;
+        let mut failures = Vec::new();
+        for action in &plan.actions {
+            let result = match action {
+                PromptAction::AddAnimation(label) => state.project.add_animation_preset(label),
+                PromptAction::AddEffect(effect) => state.project.add_effect_to_last_clip(*effect, 0.5),
+                PromptAction::SplitLastClip => state.project.split_last_clip(),
+            };
             match result {
                 Ok(()) => applied += 1,
                 Err(error) => failures.push(error.to_string()),
             }
         }
-
         let mut message = if applied > 0 {
             format!("{} {} edição(ões) aplicada(s).", plan.summary, applied)
         } else {
             plan.summary
         };
-
         if plan.requires_generation {
-            message.push_str(" Para gerar poses, imagens ou vídeo novos, ainda falta conectar um provedor de IA generativa.");
+            message.push_str(" Configure um servidor EO AI para usar o modelo generativo.");
         }
         if !failures.is_empty() {
             message.push_str(" Não foi possível aplicar: ");
             message.push_str(&failures.join(" "));
         }
-
         state.preview_dirty = true;
         state.status = message;
     });

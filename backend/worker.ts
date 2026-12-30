@@ -133,7 +133,7 @@ export default {
 
     if (!outputText) return json({ error: "AI provider returned no structured output." }, 502);
 
-    let plan: { summary: string; actions: Array<{ type: string; value: string; intensity: number }> };
+    let plan: { summary: string; actions: Array<{ type: string; value: string; clip_id: number; time_ms: number; intensity: number }> };
     try {
       plan = JSON.parse(outputText);
     } catch {

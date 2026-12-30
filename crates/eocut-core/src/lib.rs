@@ -142,6 +142,12 @@ pub enum ProjectError {
     NoClip,
     #[error("O clipe é curto demais para ser dividido.")]
     ClipTooShort,
+    #[error("O clipe solicitado não existe.")]
+    UnknownClip,
+    #[error("O ponto de corte precisa ficar dentro do clipe.")]
+    InvalidSplit,
+    #[error("O corte não pode remover todo o clipe.")]
+    InvalidTrim,
     #[error("O nome do efeito ou da animação não é reconhecido.")]
     UnknownPreset,
 }
@@ -387,6 +393,105 @@ impl Project {
         Ok(())
     }
 
+    fn find_clip_location(&self, clip_id: u64) -> Option<(usize, usize)> {
+        self.tracks.iter().enumerate().find_map(|(track_index, track)| {
+            track.clips.iter().position(|clip| clip.id.get() == clip_id)
+                .map(|clip_index| (track_index, clip_index))
+        })
+    }
+
+    /// Cuts a specific clip at a local time measured from its source start.
+    pub fn split_clip_at(&mut self, clip_id: u64, local_time_ms: u64) -> Result<(), ProjectError> {
+        let (track_index, clip_index) = self.find_clip_location(clip_id).ok_or(ProjectError::UnknownClip)?;
+        let next_id = self.next_id;
+        let track = self.tracks.get_mut(track_index).ok_or(ProjectError::MissingTrack)?;
+        let original = track.clips.get(clip_index).cloned().ok_or(ProjectError::UnknownClip)?;
+        if local_time_ms == 0 || local_time_ms >= original.duration_ms {
+            return Err(ProjectError::InvalidSplit);
+        }
+
+        track.clips[clip_index].duration_ms = local_time_ms;
+        let mut right = original;
+        right.id = ItemId::new(next_id);
+        right.timeline_start_ms = right.timeline_start_ms.saturating_add(local_time_ms);
+        right.source_start_ms = right.source_start_ms.saturating_add(local_time_ms);
+        right.duration_ms = right.duration_ms.saturating_sub(local_time_ms);
+        track.clips.insert(clip_index + 1, right);
+        self.next_id = self.next_id.saturating_add(1);
+        Ok(())
+    }
+
+    /// Removes media from the beginning while keeping its remaining content.
+    pub fn trim_clip_start(&mut self, clip_id: u64, amount_ms: u64) -> Result<(), ProjectError> {
+        let (track_index, clip_index) = self.find_clip_location(clip_id).ok_or(ProjectError::UnknownClip)?;
+        let clip = self.tracks.get_mut(track_index)
+            .and_then(|track| track.clips.get_mut(clip_index))
+            .ok_or(ProjectError::UnknownClip)?;
+        if amount_ms == 0 || amount_ms >= clip.duration_ms {
+            return Err(ProjectError::InvalidTrim);
+        }
+        clip.source_start_ms = clip.source_start_ms.saturating_add(amount_ms);
+        clip.timeline_start_ms = clip.timeline_start_ms.saturating_add(amount_ms);
+        clip.duration_ms -= amount_ms;
+        Ok(())
+    }
+
+    /// Removes media from the end of a clip.
+    pub fn trim_clip_end(&mut self, clip_id: u64, amount_ms: u64) -> Result<(), ProjectError> {
+        let (track_index, clip_index) = self.find_clip_location(clip_id).ok_or(ProjectError::UnknownClip)?;
+        let clip = self.tracks.get_mut(track_index)
+            .and_then(|track| track.clips.get_mut(clip_index))
+            .ok_or(ProjectError::UnknownClip)?;
+        if amount_ms == 0 || amount_ms >= clip.duration_ms {
+            return Err(ProjectError::InvalidTrim);
+        }
+        clip.duration_ms -= amount_ms;
+        Ok(())
+    }
+
+    /// Deletes a clip and closes the gap on its track.
+    pub fn delete_clip(&mut self, clip_id: u64) -> Result<(), ProjectError> {
+        let (track_index, clip_index) = self.find_clip_location(clip_id).ok_or(ProjectError::UnknownClip)?;
+        let track = self.tracks.get_mut(track_index).ok_or(ProjectError::MissingTrack)?;
+        let removed = track.clips.remove(clip_index);
+        let removed_end = removed.timeline_end_ms();
+        for clip in &mut track.clips {
+            if clip.timeline_start_ms >= removed_end {
+                clip.timeline_start_ms = clip.timeline_start_ms.saturating_sub(removed.duration_ms);
+            }
+        }
+        Ok(())
+    }
+
+    /// Duplicates a clip directly after itself and moves later clips to make room.
+    pub fn duplicate_clip(&mut self, clip_id: u64) -> Result<(), ProjectError> {
+        let (track_index, clip_index) = self.find_clip_location(clip_id).ok_or(ProjectError::UnknownClip)?;
+        let next_id = self.next_id;
+        let track = self.tracks.get_mut(track_index).ok_or(ProjectError::MissingTrack)?;
+        let original = track.clips.get(clip_index).cloned().ok_or(ProjectError::UnknownClip)?;
+        let insert_at = original.timeline_end_ms();
+        for clip in track.clips.iter_mut().skip(clip_index + 1) {
+            if clip.timeline_start_ms >= insert_at {
+                clip.timeline_start_ms = clip.timeline_start_ms.saturating_add(original.duration_ms);
+            }
+        }
+        let mut duplicate = original.clone();
+        duplicate.id = ItemId::new(next_id);
+        duplicate.timeline_start_ms = insert_at;
+        track.clips.insert(clip_index + 1, duplicate);
+        self.next_id = self.next_id.saturating_add(1);
+        Ok(())
+    }
+
+    /// Moves a clip to an absolute position on its current track.
+    pub fn move_clip(&mut self, clip_id: u64, new_start_ms: u64) -> Result<(), ProjectError> {
+        let (track_index, clip_index) = self.find_clip_location(clip_id).ok_or(ProjectError::UnknownClip)?;
+        let track = self.tracks.get_mut(track_index).ok_or(ProjectError::MissingTrack)?;
+        track.clips.get_mut(clip_index).ok_or(ProjectError::UnknownClip)?.timeline_start_ms = new_start_ms;
+        track.clips.sort_by_key(|clip| clip.timeline_start_ms);
+        Ok(())
+    }
+
     pub fn to_json(&self) -> Result<String, serde_json::Error> {
         serde_json::to_string_pretty(self)
     }
@@ -448,6 +553,45 @@ mod tests {
         assert!(clip.animations.iter().any(|track| track.property == AnimatedProperty::PositionY));
         assert!(clip.animations.iter().any(|track| track.property == AnimatedProperty::RotationDegrees));
         assert!(clip.animations.iter().all(|track| track.keyframes.len() >= 2));
+    }
+
+    #[test]
+    fn targeted_editing_operations_change_real_timeline_data() {
+        let mut project = Project::new("Teste");
+        project.add_media("one.mp4", "one.mp4", MediaKind::Video, 4_000).unwrap();
+        project.add_media("two.mp4", "two.mp4", MediaKind::Video, 2_000).unwrap();
+        let first_id = project.tracks[0].clips[0].id.get();
+        let second_id = project.tracks[0].clips[1].id.get();
+
+        project.trim_clip_start(first_id, 500).unwrap();
+        assert_eq!(project.tracks[0].clips[0].source_start_ms, 500);
+        assert_eq!(project.tracks[0].clips[0].duration_ms, 3_500);
+
+        project.trim_clip_end(first_id, 500).unwrap();
+        assert_eq!(project.tracks[0].clips[0].duration_ms, 3_000);
+
+        project.duplicate_clip(first_id).unwrap();
+        assert_eq!(project.tracks[0].clips.len(), 3);
+        assert_eq!(project.tracks[0].clips[1].timeline_start_ms, 3_500);
+
+        project.move_clip(second_id, 9_000).unwrap();
+        assert_eq!(project.tracks[0].clips.last().unwrap().timeline_start_ms, 9_000);
+
+        let duplicate_id = project.tracks[0].clips[1].id.get();
+        project.delete_clip(duplicate_id).unwrap();
+        assert_eq!(project.tracks[0].clips.len(), 2);
+    }
+
+    #[test]
+    fn split_specific_clip_uses_requested_local_time() {
+        let mut project = Project::new("Teste");
+        project.add_media("one.mp4", "one.mp4", MediaKind::Video, 4_000).unwrap();
+        let id = project.tracks[0].clips[0].id.get();
+        project.split_clip_at(id, 1_250).unwrap();
+        let clips = &project.tracks[0].clips;
+        assert_eq!(clips[0].duration_ms, 1_250);
+        assert_eq!(clips[1].source_start_ms, 1_250);
+        assert_eq!(clips[1].duration_ms, 2_750);
     }
 
     #[test]

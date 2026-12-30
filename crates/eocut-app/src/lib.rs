@@ -1,10 +1,11 @@
 use std::{
+    collections::HashMap,
     path::PathBuf,
     sync::{Arc, Mutex, OnceLock},
     time::Duration,
 };
 
-use eocut_core::{interpret_prompt, EffectKind, MediaKind, Project, PromptAction};
+use eocut_core::{decode_image, interpret_prompt, render_decoded_image_frame, DecodedImage, EffectKind, MediaKind, Project, PromptAction};
 use slint::{Timer, TimerMode};
 
 slint::include_modules!();
@@ -14,6 +15,10 @@ struct AppState {
     project: Project,
     status: String,
     recent_files: Vec<String>,
+    preview_cache: HashMap<String, Arc<DecodedImage>>,
+    playhead_ms: u64,
+    is_playing: bool,
+    preview_dirty: bool,
 }
 
 impl Default for AppState {
@@ -22,6 +27,10 @@ impl Default for AppState {
             project: Project::new("Meu primeiro vídeo"),
             status: "Importe vídeos, fotos ou áudio para começar.".into(),
             recent_files: Vec::new(),
+            preview_cache: HashMap::new(),
+            playhead_ms: 0,
+            is_playing: false,
+            preview_dirty: true,
         }
     }
 }
@@ -106,6 +115,10 @@ fn run_ui() {
             let mut state = state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             state.project = Project::new("Novo projeto");
             state.recent_files.clear();
+            state.preview_cache.clear();
+            state.playhead_ms = 0;
+            state.is_playing = false;
+            state.preview_dirty = true;
             state.status = "Novo projeto criado.".into();
         });
     }
@@ -116,7 +129,7 @@ fn run_ui() {
             let mut state = state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             match EffectKind::from_label(label.as_str()) {
                 Some(effect) => match state.project.add_effect_to_last_clip(effect, 0.5) {
-                    Ok(()) => state.status = format!("Efeito {label} adicionado ao último clipe."),
+                    Ok(()) => { state.preview_dirty = true; state.status = format!("Efeito {label} adicionado ao último clipe."); },
                     Err(error) => state.status = error.to_string(),
                 },
                 None => state.status = "Efeito não reconhecido.".into(),
@@ -129,7 +142,7 @@ fn run_ui() {
         window.on_add_animation(move |label| {
             let mut state = state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             match state.project.add_animation_preset(label.as_str()) {
-                Ok(()) => state.status = format!("Animação {label} adicionada ao último clipe."),
+                Ok(()) => { state.preview_dirty = true; state.status = format!("Animação {label} adicionada ao último clipe."); },
                 Err(error) => state.status = error.to_string(),
             }
         });
@@ -140,7 +153,7 @@ fn run_ui() {
         window.on_split_last_clip(move || {
             let mut state = state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             match state.project.split_last_clip() {
-                Ok(()) => state.status = "Último clipe dividido ao meio.".into(),
+                Ok(()) => { state.preview_dirty = true; state.status = "Último clipe dividido ao meio.".into(); },
                 Err(error) => state.status = error.to_string(),
             }
         });
@@ -203,12 +216,19 @@ fn run_ui() {
             message.push_str(&failures.join(" "));
         }
 
+        state.preview_dirty = true;
         state.status = message;
     });
 
     window.on_preview_project(move || {
         if let Ok(mut state) = app_state().lock() {
-            state.status = "A prévia real será ativada junto com o decodificador de vídeo.".into();
+            state.is_playing = !state.is_playing;
+            state.preview_dirty = true;
+            state.status = if state.is_playing {
+                "Reprodução da prévia iniciada.".into()
+            } else {
+                "Prévia pausada.".into()
+            };
         }
     });
 
@@ -261,6 +281,128 @@ fn run_ui() {
             state.recent_files.iter().rev().take(5).cloned().collect::<Vec<_>>().join("\n")
         };
         window.set_media_list_text(summary.into());
+    });
+
+    // Render a real frame from image clips at ~30 FPS. Decoded source images
+    // are cached so the editor does not decode the same file on every tick.
+    let preview_window = weak_window.clone();
+    let preview_state = state.clone();
+    let preview_timer = Timer::default();
+    preview_timer.start(TimerMode::Repeated, Duration::from_millis(33), move || {
+        let Some(window) = preview_window.upgrade() else {
+            return;
+        };
+
+        let (clip, local_time, project_width, project_height) = {
+            let mut state = preview_state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            if state.is_playing {
+                state.playhead_ms = state.playhead_ms.saturating_add(33);
+                let duration = state.project.timeline_duration_ms();
+                if duration > 0 && state.playhead_ms >= duration {
+                    state.playhead_ms = 0;
+                    state.is_playing = false;
+                    state.preview_dirty = true;
+                    state.status = "Reprodução concluída.".into();
+                }
+            }
+
+            if !state.preview_dirty && !state.is_playing {
+                return;
+            }
+            state.preview_dirty = false;
+
+            let playhead = state.playhead_ms;
+            let selected = state.project.tracks
+                .iter()
+                .filter(|track| track.name != "Áudio 1")
+                .flat_map(|track| track.clips.iter())
+                .find(|clip| playhead >= clip.timeline_start_ms && playhead < clip.timeline_end_ms())
+                .cloned()
+                .or_else(|| {
+                    if playhead == 0 {
+                        state.project.tracks.iter()
+                            .filter(|track| track.name != "Áudio 1")
+                            .flat_map(|track| track.clips.iter())
+                            .next()
+                            .cloned()
+                    } else {
+                        None
+                    }
+                });
+
+            let Some(clip) = selected else {
+                window.set_playback_label(if state.is_playing { "Ⅱ Pausar".into() } else { "▶ Reproduzir".into() });
+                return;
+            };
+            if clip.kind != MediaKind::Image {
+                state.status = "A prévia animada já renderiza imagens. A decodificação de vídeo ainda será integrada.".into();
+                window.set_playback_label(if state.is_playing { "Ⅱ Pausar".into() } else { "▶ Reproduzir".into() });
+                return;
+            }
+
+            (
+                clip.clone(),
+                playhead.saturating_sub(clip.timeline_start_ms),
+                state.project.width,
+                state.project.height,
+            )
+        };
+
+        let decoded = {
+            let cached = preview_state.lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .preview_cache
+                .get(&clip.source)
+                .cloned();
+            match cached {
+                Some(image) => image,
+                None => match decode_image(&clip.source) {
+                    Ok(image) => {
+                        let image = Arc::new(image);
+                        preview_state.lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner())
+                            .preview_cache
+                            .insert(clip.source.clone(), image.clone());
+                        image
+                    }
+                    Err(error) => {
+                        if let Ok(mut state) = preview_state.lock() {
+                            state.status = error;
+                        }
+                        window.set_preview_image(slint::Image::default());
+                        return;
+                    }
+                },
+            }
+        };
+
+        match render_decoded_image_frame(
+            &decoded,
+            &clip,
+            local_time,
+            project_width,
+            project_height,
+            480,
+            270,
+        ) {
+            Ok(frame) => {
+                let pixels = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+                    &frame.pixels,
+                    frame.width,
+                    frame.height,
+                );
+                window.set_preview_image(slint::Image::from_rgba8(pixels));
+            }
+            Err(error) => {
+                if let Ok(mut state) = preview_state.lock() {
+                    state.status = error;
+                }
+            }
+        }
+
+        let state = preview_state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        window.set_playback_label(if state.is_playing { "Ⅱ Pausar".into() } else { "▶ Reproduzir".into() });
+        window.set_playhead_label(format!("{:.2}s", state.playhead_ms as f32 / 1_000.0).into());
     });
 
     if let Err(error) = window.run() {
@@ -365,10 +507,12 @@ pub extern "system" fn Java_com_eouser_eocut_EoCutActivity_nativeOnMediaPicked(
     };
 
     let mut state = app_state().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    match state.project.add_media(path, display_name.clone(), kind, 5_000) {
+    let actual_duration = if duration_ms > 0 { duration_ms as u64 } else { 5_000 };
+    match state.project.add_media(path, display_name.clone(), kind, actual_duration) {
         Ok(_) => {
             state.recent_files.push(display_name.clone());
-            state.status = format!("Importado: {display_name}. Duração provisória de 5 segundos até a leitura do arquivo.");
+            state.preview_dirty = true;
+            state.status = format!("Importado: {display_name} ({:.2}s).", actual_duration as f32 / 1_000.0);
         }
         Err(error) => state.status = format!("Falha ao adicionar mídia: {error}"),
     }

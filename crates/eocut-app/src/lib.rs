@@ -202,19 +202,19 @@ fn run_ui() {
                     "width": state.project.width,
                     "height": state.project.height,
                     "frame_rate": state.project.frame_rate(),
-                    "clips": state.project.tracks.iter()
-                        .flat_map(|track| track.clips.iter())
-                        .take(40)
-                        .map(|clip| serde_json::json!({
+                    "tracks": state.project.tracks.iter().map(|track| serde_json::json!({
+                        "name": track.name,
+                        "clips": track.clips.iter().take(40).map(|clip| serde_json::json!({
                             "id": clip.id.get(),
                             "title": clip.title,
                             "kind": format!("{:?}", clip.kind),
                             "start_ms": clip.timeline_start_ms,
+                            "source_start_ms": clip.source_start_ms,
                             "duration_ms": clip.duration_ms,
-                            "effects": clip.effects.len(),
-                            "animations": clip.animations.len()
-                        }))
-                        .collect::<Vec<_>>()
+                            "effects": clip.effects.iter().map(|effect| format!("{:?}", effect.kind)).collect::<Vec<_>>(),
+                            "animation_count": clip.animations.len()
+                        })).collect::<Vec<_>>()
+                    })).collect::<Vec<_>>()
                 })
             };
 
@@ -262,15 +262,22 @@ fn run_ui() {
                             let mut errors = Vec::new();
                             for action in actions.iter().take(30) {
                                 let kind = action.get("type").and_then(|value| value.as_str()).unwrap_or("");
-                                let value = action.get("value").and_then(|value| value.as_str()).unwrap_or("");
+                                let value = action.get("value").and_then(|value| value.as_str()).unwrap_or("none");
+                                let clip_id = action.get("clip_id").and_then(|value| value.as_u64()).unwrap_or(0);
+                                let time_ms = action.get("time_ms").and_then(|value| value.as_u64()).unwrap_or(0);
                                 let intensity = action.get("intensity").and_then(|value| value.as_f64()).unwrap_or(0.5) as f32;
                                 let result = match kind {
-                                    "animation" => state.project.add_animation_preset(value),
+                                    "animation" => state.project.add_animation_to_clip(clip_id, value),
                                     "effect" => match EffectKind::from_label(value) {
-                                        Some(effect) => state.project.add_effect_to_last_clip(effect, intensity),
+                                        Some(effect) => state.project.add_effect_to_clip(clip_id, effect, intensity),
                                         None => Err(eocut_core::ProjectError::UnknownPreset),
                                     },
-                                    "split" => state.project.split_last_clip(),
+                                    "split" => state.project.split_clip_at(clip_id, time_ms),
+                                    "trim_start" => state.project.trim_clip_start(clip_id, time_ms),
+                                    "trim_end" => state.project.trim_clip_end(clip_id, time_ms),
+                                    "delete" => state.project.delete_clip(clip_id),
+                                    "duplicate" => state.project.duplicate_clip(clip_id),
+                                    "move" => state.project.move_clip(clip_id, time_ms),
                                     _ => Err(eocut_core::ProjectError::UnknownPreset),
                                 };
                                 match result {

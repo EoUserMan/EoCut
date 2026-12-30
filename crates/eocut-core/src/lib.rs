@@ -250,12 +250,23 @@ impl Project {
         kind: EffectKind,
         intensity: f32,
     ) -> Result<(), ProjectError> {
-        let clip = self
-            .tracks
-            .first_mut()
-            .and_then(|track| track.clips.last_mut())
+        let clip_id = self.tracks.first()
+            .and_then(|track| track.clips.last())
+            .map(|clip| clip.id.get())
             .ok_or(ProjectError::NoClip)?;
+        self.add_effect_to_clip(clip_id, kind, intensity)
+    }
 
+    pub fn add_effect_to_clip(
+        &mut self,
+        clip_id: u64,
+        kind: EffectKind,
+        intensity: f32,
+    ) -> Result<(), ProjectError> {
+        let (track_index, clip_index) = self.find_clip_location(clip_id).ok_or(ProjectError::UnknownClip)?;
+        let clip = self.tracks.get_mut(track_index)
+            .and_then(|track| track.clips.get_mut(clip_index))
+            .ok_or(ProjectError::UnknownClip)?;
         clip.effects.push(VideoEffect {
             kind,
             intensity: intensity.clamp(0.0, 1.0),
@@ -264,13 +275,20 @@ impl Project {
         Ok(())
     }
 
-    /// Adds a non-destructive animation preset to the last video/image clip.
+    /// Adds an animation preset to the last video/image clip.
     pub fn add_animation_preset(&mut self, label: &str) -> Result<(), ProjectError> {
-        let clip = self
-            .tracks
-            .first_mut()
-            .and_then(|track| track.clips.last_mut())
+        let clip_id = self.tracks.first()
+            .and_then(|track| track.clips.last())
+            .map(|clip| clip.id.get())
             .ok_or(ProjectError::NoClip)?;
+        self.add_animation_to_clip(clip_id, label)
+    }
+
+    pub fn add_animation_to_clip(&mut self, clip_id: u64, label: &str) -> Result<(), ProjectError> {
+        let (track_index, clip_index) = self.find_clip_location(clip_id).ok_or(ProjectError::UnknownClip)?;
+        let clip = self.tracks.get_mut(track_index)
+            .and_then(|track| track.clips.get_mut(clip_index))
+            .ok_or(ProjectError::UnknownClip)?;
 
         let (property, from, to) = match label {
             "Fade In" => (Some(AnimatedProperty::Opacity), 0.0, 1.0),

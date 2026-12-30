@@ -6,6 +6,11 @@
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+mod assistant;
+mod render;
+pub use assistant::{PromptAction, PromptPlan, interpret_prompt};
+pub use render::{DecodedImage, RenderedFrame, decode_image, evaluate_animation, render_decoded_image_frame, render_image_frame};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct ItemId(pub u64);
@@ -64,6 +69,8 @@ pub enum AnimatedProperty {
     Opacity,
     Scale,
     PositionX,
+    PositionY,
+    RotationDegrees,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,6 +91,9 @@ pub struct Keyframe {
 pub struct AnimationTrack {
     pub property: AnimatedProperty,
     pub keyframes: Vec<Keyframe>,
+    /// Repeats the keyframe sequence while the clip is playing.
+    #[serde(default)]
+    pub looped: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -132,6 +142,12 @@ pub enum ProjectError {
     NoClip,
     #[error("O clipe é curto demais para ser dividido.")]
     ClipTooShort,
+    #[error("O clipe solicitado não existe.")]
+    UnknownClip,
+    #[error("O ponto de corte precisa ficar dentro do clipe.")]
+    InvalidSplit,
+    #[error("O corte não pode remover todo o clipe.")]
+    InvalidTrim,
     #[error("O nome do efeito ou da animação não é reconhecido.")]
     UnknownPreset,
 }
@@ -234,12 +250,23 @@ impl Project {
         kind: EffectKind,
         intensity: f32,
     ) -> Result<(), ProjectError> {
-        let clip = self
-            .tracks
-            .first_mut()
-            .and_then(|track| track.clips.last_mut())
+        let clip_id = self.tracks.first()
+            .and_then(|track| track.clips.last())
+            .map(|clip| clip.id.get())
             .ok_or(ProjectError::NoClip)?;
+        self.add_effect_to_clip(clip_id, kind, intensity)
+    }
 
+    pub fn add_effect_to_clip(
+        &mut self,
+        clip_id: u64,
+        kind: EffectKind,
+        intensity: f32,
+    ) -> Result<(), ProjectError> {
+        let (track_index, clip_index) = self.find_clip_location(clip_id).ok_or(ProjectError::UnknownClip)?;
+        let clip = self.tracks.get_mut(track_index)
+            .and_then(|track| track.clips.get_mut(clip_index))
+            .ok_or(ProjectError::UnknownClip)?;
         clip.effects.push(VideoEffect {
             kind,
             intensity: intensity.clamp(0.0, 1.0),
@@ -248,38 +275,115 @@ impl Project {
         Ok(())
     }
 
-    /// Adds a non-destructive two-keyframe animation preset to the last clip.
+    /// Adds an animation preset to the last video/image clip.
     pub fn add_animation_preset(&mut self, label: &str) -> Result<(), ProjectError> {
-        let clip = self
-            .tracks
-            .first_mut()
-            .and_then(|track| track.clips.last_mut())
+        let clip_id = self.tracks.first()
+            .and_then(|track| track.clips.last())
+            .map(|clip| clip.id.get())
             .ok_or(ProjectError::NoClip)?;
+        self.add_animation_to_clip(clip_id, label)
+    }
+
+    pub fn add_animation_to_clip(&mut self, clip_id: u64, label: &str) -> Result<(), ProjectError> {
+        let (track_index, clip_index) = self.find_clip_location(clip_id).ok_or(ProjectError::UnknownClip)?;
+        let clip = self.tracks.get_mut(track_index)
+            .and_then(|track| track.clips.get_mut(clip_index))
+            .ok_or(ProjectError::UnknownClip)?;
 
         let (property, from, to) = match label {
-            "Fade In" => (AnimatedProperty::Opacity, 0.0, 1.0),
-            "Fade Out" => (AnimatedProperty::Opacity, 1.0, 0.0),
-            "Zoom In" => (AnimatedProperty::Scale, 1.0, 1.2),
-            "Zoom Out" => (AnimatedProperty::Scale, 1.2, 1.0),
-            "Deslizar" => (AnimatedProperty::PositionX, 80.0, 0.0),
-            _ => return Err(ProjectError::UnknownPreset),
+            "Fade In" => (Some(AnimatedProperty::Opacity), 0.0, 1.0),
+            "Fade Out" => (Some(AnimatedProperty::Opacity), 1.0, 0.0),
+            "Zoom In" => (Some(AnimatedProperty::Scale), 1.0, 1.2),
+            "Zoom Out" => (Some(AnimatedProperty::Scale), 1.2, 1.0),
+            "Deslizar" => (Some(AnimatedProperty::PositionX), 80.0, 0.0),
+            "Girar" => (Some(AnimatedProperty::RotationDegrees), 0.0, 360.0),
+            _ => (None, 0.0, 0.0),
         };
 
-        clip.animations.push(AnimationTrack {
-            property,
-            keyframes: vec![
-                Keyframe {
-                    time_ms: 0,
-                    value: from,
+        if let Some(property) = property {
+            clip.animations.push(AnimationTrack {
+                property,
+                keyframes: vec![
+                    Keyframe {
+                        time_ms: 0,
+                        value: from,
+                        interpolation: Interpolation::EaseInOut,
+                    },
+                    Keyframe {
+                        time_ms: clip.duration_ms.min(700),
+                        value: to,
+                        interpolation: Interpolation::EaseInOut,
+                    },
+                ],
+                looped: false,
+            });
+            return Ok(());
+        }
+
+        let period_ms = clip.duration_ms.min(700).max(120);
+        let mut add_looping_track = |property: AnimatedProperty, values: &[f32]| {
+            let last_index = values.len().saturating_sub(1).max(1) as u64;
+            let keyframes = values
+                .iter()
+                .enumerate()
+                .map(|(index, value)| Keyframe {
+                    time_ms: period_ms.saturating_mul(index as u64) / last_index,
+                    value: *value,
                     interpolation: Interpolation::EaseInOut,
-                },
-                Keyframe {
-                    time_ms: clip.duration_ms.min(700),
-                    value: to,
-                    interpolation: Interpolation::EaseInOut,
-                },
-            ],
-        });
+                })
+                .collect();
+            clip.animations.push(AnimationTrack {
+                property,
+                keyframes,
+                looped: true,
+            });
+        };
+
+        match label {
+            "Corrida (Tween)" | "Corrida Tween" | "Corrida Baldi" => {
+                // A still image gets a looping whole-layer run tween (bob, sway,
+                // tiny horizontal movement and scale pulse). Articulated legs
+                // require multiple source poses or a connected generative model.
+                add_looping_track(
+                    AnimatedProperty::PositionY,
+                    &[0.0, -10.0, 0.0, -8.0, 0.0, -10.0, 0.0],
+                );
+                add_looping_track(
+                    AnimatedProperty::PositionX,
+                    &[0.0, 2.0, 0.0, -2.0, 0.0, 2.0, 0.0],
+                );
+                add_looping_track(
+                    AnimatedProperty::RotationDegrees,
+                    &[-3.0, 4.0, -3.0, 4.0, -3.0, 4.0, -3.0],
+                );
+                add_looping_track(
+                    AnimatedProperty::Scale,
+                    &[1.0, 1.025, 1.0, 1.02, 1.0, 1.025, 1.0],
+                );
+            }
+            "Tremor" => {
+                add_looping_track(
+                    AnimatedProperty::RotationDegrees,
+                    &[-5.0, 5.0, -4.0, 4.0, 0.0],
+                );
+                add_looping_track(
+                    AnimatedProperty::PositionX,
+                    &[-3.0, 3.0, -2.0, 2.0, 0.0],
+                );
+            }
+            "Quicar" => {
+                add_looping_track(
+                    AnimatedProperty::PositionY,
+                    &[0.0, -24.0, 0.0, -12.0, 0.0],
+                );
+                add_looping_track(
+                    AnimatedProperty::Scale,
+                    &[1.0, 0.94, 1.0, 0.97, 1.0],
+                );
+            }
+            _ => return Err(ProjectError::UnknownPreset),
+        }
+
         Ok(())
     }
 
@@ -304,6 +408,105 @@ impl Project {
 
         track.clips.push(right);
         self.next_id = self.next_id.saturating_add(1);
+        Ok(())
+    }
+
+    fn find_clip_location(&self, clip_id: u64) -> Option<(usize, usize)> {
+        self.tracks.iter().enumerate().find_map(|(track_index, track)| {
+            track.clips.iter().position(|clip| clip.id.get() == clip_id)
+                .map(|clip_index| (track_index, clip_index))
+        })
+    }
+
+    /// Cuts a specific clip at a local time measured from its source start.
+    pub fn split_clip_at(&mut self, clip_id: u64, local_time_ms: u64) -> Result<(), ProjectError> {
+        let (track_index, clip_index) = self.find_clip_location(clip_id).ok_or(ProjectError::UnknownClip)?;
+        let next_id = self.next_id;
+        let track = self.tracks.get_mut(track_index).ok_or(ProjectError::MissingTrack)?;
+        let original = track.clips.get(clip_index).cloned().ok_or(ProjectError::UnknownClip)?;
+        if local_time_ms == 0 || local_time_ms >= original.duration_ms {
+            return Err(ProjectError::InvalidSplit);
+        }
+
+        track.clips[clip_index].duration_ms = local_time_ms;
+        let mut right = original;
+        right.id = ItemId::new(next_id);
+        right.timeline_start_ms = right.timeline_start_ms.saturating_add(local_time_ms);
+        right.source_start_ms = right.source_start_ms.saturating_add(local_time_ms);
+        right.duration_ms = right.duration_ms.saturating_sub(local_time_ms);
+        track.clips.insert(clip_index + 1, right);
+        self.next_id = self.next_id.saturating_add(1);
+        Ok(())
+    }
+
+    /// Removes media from the beginning while keeping its remaining content.
+    pub fn trim_clip_start(&mut self, clip_id: u64, amount_ms: u64) -> Result<(), ProjectError> {
+        let (track_index, clip_index) = self.find_clip_location(clip_id).ok_or(ProjectError::UnknownClip)?;
+        let clip = self.tracks.get_mut(track_index)
+            .and_then(|track| track.clips.get_mut(clip_index))
+            .ok_or(ProjectError::UnknownClip)?;
+        if amount_ms == 0 || amount_ms >= clip.duration_ms {
+            return Err(ProjectError::InvalidTrim);
+        }
+        clip.source_start_ms = clip.source_start_ms.saturating_add(amount_ms);
+        clip.timeline_start_ms = clip.timeline_start_ms.saturating_add(amount_ms);
+        clip.duration_ms -= amount_ms;
+        Ok(())
+    }
+
+    /// Removes media from the end of a clip.
+    pub fn trim_clip_end(&mut self, clip_id: u64, amount_ms: u64) -> Result<(), ProjectError> {
+        let (track_index, clip_index) = self.find_clip_location(clip_id).ok_or(ProjectError::UnknownClip)?;
+        let clip = self.tracks.get_mut(track_index)
+            .and_then(|track| track.clips.get_mut(clip_index))
+            .ok_or(ProjectError::UnknownClip)?;
+        if amount_ms == 0 || amount_ms >= clip.duration_ms {
+            return Err(ProjectError::InvalidTrim);
+        }
+        clip.duration_ms -= amount_ms;
+        Ok(())
+    }
+
+    /// Deletes a clip and closes the gap on its track.
+    pub fn delete_clip(&mut self, clip_id: u64) -> Result<(), ProjectError> {
+        let (track_index, clip_index) = self.find_clip_location(clip_id).ok_or(ProjectError::UnknownClip)?;
+        let track = self.tracks.get_mut(track_index).ok_or(ProjectError::MissingTrack)?;
+        let removed = track.clips.remove(clip_index);
+        let removed_end = removed.timeline_end_ms();
+        for clip in &mut track.clips {
+            if clip.timeline_start_ms >= removed_end {
+                clip.timeline_start_ms = clip.timeline_start_ms.saturating_sub(removed.duration_ms);
+            }
+        }
+        Ok(())
+    }
+
+    /// Duplicates a clip directly after itself and moves later clips to make room.
+    pub fn duplicate_clip(&mut self, clip_id: u64) -> Result<(), ProjectError> {
+        let (track_index, clip_index) = self.find_clip_location(clip_id).ok_or(ProjectError::UnknownClip)?;
+        let next_id = self.next_id;
+        let track = self.tracks.get_mut(track_index).ok_or(ProjectError::MissingTrack)?;
+        let original = track.clips.get(clip_index).cloned().ok_or(ProjectError::UnknownClip)?;
+        let insert_at = original.timeline_end_ms();
+        for clip in track.clips.iter_mut().skip(clip_index + 1) {
+            if clip.timeline_start_ms >= insert_at {
+                clip.timeline_start_ms = clip.timeline_start_ms.saturating_add(original.duration_ms);
+            }
+        }
+        let mut duplicate = original.clone();
+        duplicate.id = ItemId::new(next_id);
+        duplicate.timeline_start_ms = insert_at;
+        track.clips.insert(clip_index + 1, duplicate);
+        self.next_id = self.next_id.saturating_add(1);
+        Ok(())
+    }
+
+    /// Moves a clip to an absolute position on its current track.
+    pub fn move_clip(&mut self, clip_id: u64, new_start_ms: u64) -> Result<(), ProjectError> {
+        let (track_index, clip_index) = self.find_clip_location(clip_id).ok_or(ProjectError::UnknownClip)?;
+        let track = self.tracks.get_mut(track_index).ok_or(ProjectError::MissingTrack)?;
+        track.clips.get_mut(clip_index).ok_or(ProjectError::UnknownClip)?.timeline_start_ms = new_start_ms;
+        track.clips.sort_by_key(|clip| clip.timeline_start_ms);
         Ok(())
     }
 
@@ -354,6 +557,59 @@ mod tests {
         assert_eq!(clip.effects.len(), 1);
         assert_eq!(clip.animations.len(), 1);
         assert_eq!(clip.animations[0].keyframes.len(), 2);
+    }
+
+    #[test]
+    fn run_tween_adds_looping_position_rotation_and_scale_tracks() {
+        let mut project = Project::new("Teste");
+        project.add_media("baldi.png", "Baldi", MediaKind::Image, 3_000).unwrap();
+        project.add_animation_preset("Corrida (Tween)").unwrap();
+
+        let clip = &project.tracks[0].clips[0];
+        assert_eq!(clip.animations.len(), 4);
+        assert!(clip.animations.iter().all(|track| track.looped));
+        assert!(clip.animations.iter().any(|track| track.property == AnimatedProperty::PositionY));
+        assert!(clip.animations.iter().any(|track| track.property == AnimatedProperty::RotationDegrees));
+        assert!(clip.animations.iter().all(|track| track.keyframes.len() >= 2));
+    }
+
+    #[test]
+    fn targeted_editing_operations_change_real_timeline_data() {
+        let mut project = Project::new("Teste");
+        project.add_media("one.mp4", "one.mp4", MediaKind::Video, 4_000).unwrap();
+        project.add_media("two.mp4", "two.mp4", MediaKind::Video, 2_000).unwrap();
+        let first_id = project.tracks[0].clips[0].id.get();
+        let second_id = project.tracks[0].clips[1].id.get();
+
+        project.trim_clip_start(first_id, 500).unwrap();
+        assert_eq!(project.tracks[0].clips[0].source_start_ms, 500);
+        assert_eq!(project.tracks[0].clips[0].duration_ms, 3_500);
+
+        project.trim_clip_end(first_id, 500).unwrap();
+        assert_eq!(project.tracks[0].clips[0].duration_ms, 3_000);
+
+        project.duplicate_clip(first_id).unwrap();
+        assert_eq!(project.tracks[0].clips.len(), 3);
+        assert_eq!(project.tracks[0].clips[1].timeline_start_ms, 3_500);
+
+        project.move_clip(second_id, 9_000).unwrap();
+        assert_eq!(project.tracks[0].clips.last().unwrap().timeline_start_ms, 9_000);
+
+        let duplicate_id = project.tracks[0].clips[1].id.get();
+        project.delete_clip(duplicate_id).unwrap();
+        assert_eq!(project.tracks[0].clips.len(), 2);
+    }
+
+    #[test]
+    fn split_specific_clip_uses_requested_local_time() {
+        let mut project = Project::new("Teste");
+        project.add_media("one.mp4", "one.mp4", MediaKind::Video, 4_000).unwrap();
+        let id = project.tracks[0].clips[0].id.get();
+        project.split_clip_at(id, 1_250).unwrap();
+        let clips = &project.tracks[0].clips;
+        assert_eq!(clips[0].duration_ms, 1_250);
+        assert_eq!(clips[1].source_start_ms, 1_250);
+        assert_eq!(clips[1].duration_ms, 2_750);
     }
 
     #[test]

@@ -17,6 +17,7 @@ path = "src/main.rs"
 [dependencies]
 eocut-core = { path = "../eocut-core" }
 serde_json.workspace = true
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
 slint.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]

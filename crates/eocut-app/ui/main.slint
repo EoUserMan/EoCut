@@ -73,7 +73,12 @@ export component MainWindow inherits Window {
     in-out property <string> active-panel: "Mídia";
     in-out property <string> video-track-summary: "Nenhum clipe de vídeo ou foto";
     in-out property <string> audio-track-summary: "Nenhum clipe de áudio";
-    in-out property <string> ai-prompt: "";\n    in-out property <string> ai-endpoint: "";\n    in-out property <string> ai-access-token: "";\n    in-out property <image> preview-image;\n    in-out property <string> playback-label: "▶ Reproduzir";\n    in-out property <string> playhead-label: "0.00s";
+    in-out property <string> ai-prompt: "";
+    in-out property <string> ai-endpoint: "";
+    in-out property <string> ai-access-token: "";
+    in-out property <image> preview-image;
+    in-out property <string> playback-label: "▶ Reproduzir";
+    in-out property <string> playhead-label: "0.00s";
     callback import-media();
     callback save-project();
     callback new-project();
@@ -318,7 +323,7 @@ export component MainWindow inherits Window {
                         }
                         LineEdit {
                             text <=> root.ai-access-token;
-                            placeholder-text: "Token de acesso do seu servidor";
+                            placeholder-text: "Token EoCut do servidor (não é a chave OpenAI)";
                         }
                         HorizontalLayout {
                             spacing: 6px;

@@ -1,30 +1,51 @@
 # EO AI backend
 
-This server-side adapter calls the OpenAI Responses API with Structured Outputs and returns a validated edit plan. The provider API key never belongs in the Android APK.
+O Worker recebe um pedido e metadados da timeline, chama a OpenAI Responses API e devolve um plano JSON validado. A chave da OpenAI fica somente no servidor — nunca dentro do APK ou do repositório.
 
-## Deploy as a Cloudflare Worker
+## Configurar a chave da API (pelo celular ou navegador)
 
-1. Create a Worker using backend/worker.ts.
-2. Add Worker secrets OPENAI_API_KEY and EOCUT_ACCESS_TOKEN.
-3. Make EOCUT_ACCESS_TOKEN a long random value of at least 24 characters.
-4. Optionally set OPENAI_MODEL. The default is gpt-4o-mini.
-5. Deploy the Worker and copy its HTTPS URL.
-6. In EoCut's EO AI panel, enter the Worker URL and the same EoCut access token.
+1. Crie uma API key no painel da OpenAI e copie-a uma única vez.
+2. Abra o painel da Cloudflare e vá para **Workers & Pages**.
+3. Abra o Worker **eocut-ai** e entre em **Settings → Variables and Secrets**.
+4. Toque em **Add** e selecione o tipo **Secret**.
+5. Nome: `OPENAI_API_KEY`. Valor: cole a chave da OpenAI. Salve.
+6. Adicione outro Secret:
+   - Nome: `EOCUT_ACCESS_TOKEN`
+   - Valor: crie um token aleatório forte com pelo menos 24 caracteres.
+7. Toque em **Deploy** para publicar as alterações.
 
-The app sends only the prompt and project metadata: clip titles, durations, types and current edit counts. It does not upload source media.
+Não cole a chave OpenAI no campo dentro do EoCut, em conversa, no GitHub ou no código. O campo do EoCut pede somente o token `EOCUT_ACCESS_TOKEN`, que é diferente da chave OpenAI.
 
-## Supported operation contract
+## Conectar o EoCut ao Worker
 
-The Worker returns a JSON object with a summary and an actions array. Each action has:
-- type: animation, effect or split
-- value: an allow-listed preset/effect, or none for split
-- intensity: a number from 0 to 1
+1. Publique o Worker a partir desta pasta usando `wrangler.toml`.
+2. Copie a URL HTTPS do Worker publicado.
+3. No painel EO AI do EoCut, preencha:
+   - **URL do servidor**: URL HTTPS do Worker.
+   - **Token EoCut do servidor**: o mesmo valor salvo no Secret `EOCUT_ACCESS_TOKEN`.
+4. Escreva o pedido de edição e toque em **Executar IA**.
 
-The app validates operation types again before applying them. Unsupported requests (generated character poses, text-to-video, audio editing, captions, transitions) must be reported as unsupported, not claimed as completed.
+## Operações de timeline atualmente implementadas
 
-## Security
+Cada ação aponta para um `clip_id` real recebido nos metadados do projeto.
 
-- Never commit API keys or access tokens.
-- Use HTTPS.
-- Restrict access to the Worker and add rate limiting and usage limits before sharing it.
-- This endpoint creates edit plans. Image/video generation requires a separate media-generation provider and rendering pipeline.
+- `animation`: adiciona um preset de animação ao clipe alvo.
+- `effect`: adiciona um efeito ao clipe alvo.
+- `split`: divide o clipe em um deslocamento local em milissegundos.
+- `trim_start` / `trim_end`: aparar o início ou o final do clipe.
+- `delete`: remove o clipe.
+- `duplicate`: duplica o clipe imediatamente depois do original.
+- `move`: move o clipe para uma posição absoluta na timeline.
+
+O Worker limita a quantidade de ações e valida os tipos, IDs e valores antes de devolver o plano. O app valida novamente e mostra quantas ações foram aplicadas.
+
+## O que ainda não está implementado
+
+A IA não deve afirmar que realizou operações que o editor ainda não suporta. Decodificação e reprodução de arquivos de vídeo/áudio, exportação final, texto, legendas, transições, máscaras, remoção de fundo e geração de novos quadros/poses ainda exigem ferramentas e partes próprias do motor de edição. A animação Corrida (Tween) aplicada a uma imagem estática movimenta a camada inteira; não articula pernas ou braços.
+
+## Segurança e custos
+
+- Nunca publique API keys ou tokens no GitHub.
+- Use HTTPS e não compartilhe o token EoCut.
+- Configure limites de uso e alertas de gastos no projeto da OpenAI antes de usar com frequência.
+- Se uma chave for exposta, revogue-a e crie outra.

@@ -73,7 +73,7 @@ export component MainWindow inherits Window {
     in-out property <string> active-panel: "Mídia";
     in-out property <string> video-track-summary: "Nenhum clipe de vídeo ou foto";
     in-out property <string> audio-track-summary: "Nenhum clipe de áudio";
-    in-out property <string> ai-prompt: "";\n    in-out property <image> preview-image;\n    in-out property <string> playback-label: "▶ Reproduzir";\n    in-out property <string> playhead-label: "0.00s";
+    in-out property <string> ai-prompt: "";\n    in-out property <string> ai-endpoint: "";\n    in-out property <string> ai-access-token: "";\n    in-out property <image> preview-image;\n    in-out property <string> playback-label: "▶ Reproduzir";\n    in-out property <string> playhead-label: "0.00s";
     callback import-media();
     callback save-project();
     callback new-project();
@@ -312,6 +312,14 @@ export component MainWindow inherits Window {
                             font-size: 9px;
                             wrap: word-wrap;
                         }
+                        LineEdit {
+                            text <=> root.ai-endpoint;
+                            placeholder-text: "URL do servidor EO AI (HTTPS)";
+                        }
+                        LineEdit {
+                            text <=> root.ai-access-token;
+                            placeholder-text: "Token de acesso do seu servidor";
+                        }
                         HorizontalLayout {
                             spacing: 6px;
                             LineEdit {
@@ -321,13 +329,13 @@ export component MainWindow inherits Window {
                                 accepted => { root.apply-prompt(root.ai-prompt); }
                             }
                             ActionButton {
-                                label: "Aplicar";
+                                label: "Executar IA";
                                 primary: true;
                                 clicked => { root.apply-prompt(root.ai-prompt); }
                             }
                         }
                         Text {
-                            text: "Ações locais por prompt já disponíveis. Geração de novas poses, imagens e vídeos exige conectar a IA generativa.";
+                            text: "Com servidor configurado, a IA cria um plano estruturado de edição. Sem servidor, os atalhos locais continuam disponíveis. Chaves do provedor ficam somente no servidor.";
                             color: #858091;
                             font-size: 9px;
                             wrap: word-wrap;

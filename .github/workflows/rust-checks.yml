@@ -20,3 +20,4 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo fmt --all
       - run: cargo test -p eocut-core
+      - run: cargo check -p eocut-app

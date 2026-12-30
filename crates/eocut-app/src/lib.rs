@@ -4,7 +4,7 @@ use std::{
     time::Duration,
 };
 
-use eocut_core::{EffectKind, MediaKind, Project};
+use eocut_core::{interpret_prompt, EffectKind, MediaKind, Project, PromptAction};
 use slint::{Timer, TimerMode};
 
 slint::include_modules!();
@@ -163,6 +163,48 @@ fn run_ui() {
             }
         });
     }
+
+    window.on_apply_prompt(move |prompt| {
+        let plan = interpret_prompt(prompt.as_str());
+        let mut state = app_state()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut applied = 0usize;
+        let mut failures = Vec::new();
+
+        for action in &plan.actions {
+            let result = match action {
+                PromptAction::AddAnimation(label) => {
+                    state.project.add_animation_preset(label)
+                }
+                PromptAction::AddEffect(effect) => {
+                    state.project.add_effect_to_last_clip(*effect, 0.5)
+                }
+                PromptAction::SplitLastClip => state.project.split_last_clip(),
+            };
+
+            match result {
+                Ok(()) => applied += 1,
+                Err(error) => failures.push(error.to_string()),
+            }
+        }
+
+        let mut message = if applied > 0 {
+            format!("{} {} edição(ões) aplicada(s).", plan.summary, applied)
+        } else {
+            plan.summary
+        };
+
+        if plan.requires_generation {
+            message.push_str(" Para gerar poses, imagens ou vídeo novos, ainda falta conectar um provedor de IA generativa.");
+        }
+        if !failures.is_empty() {
+            message.push_str(" Não foi possível aplicar: ");
+            message.push_str(&failures.join(" "));
+        }
+
+        state.status = message;
+    });
 
     window.on_preview_project(move || {
         if let Ok(mut state) = app_state().lock() {
